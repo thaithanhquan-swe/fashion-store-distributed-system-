@@ -105,7 +105,13 @@ public class SalesService {
         BigDecimal total = BigDecimal.ZERO.setScale(2);
         List<CheckoutItemResponse> responseItems = new ArrayList<>();
         List<InvoiceDetail> details = new ArrayList<>();
-        String invoiceId = "HD" + UUID.randomUUID().toString().replace("-", "").substring(0, 18).toUpperCase();
+        String branchCode = branch.getBranchId() != null ? branch.getBranchId().trim() : "CN";
+        int remaining = 20 - (branchCode.length() + 3);
+        String randomPart = UUID.randomUUID().toString().replace("-", "").toUpperCase();
+        if (remaining > 0 && remaining <= randomPart.length()) {
+            randomPart = randomPart.substring(0, remaining);
+        }
+        String invoiceId = branchCode + "-HD" + randomPart;
         for (Map.Entry<String, Integer> entry : quantities.entrySet()) {
             Product product = requireActiveProduct(entry.getKey());
             BigDecimal unitPrice = product.getPrice().setScale(2, RoundingMode.HALF_UP);

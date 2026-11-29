@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Activity, Clock, Database, Plug, RefreshCw, Server, Unplug, Wifi } from 'lucide-react'
+import { Activity, Clock, Database, RefreshCw, Server, Wifi } from 'lucide-react'
 import { Badge, Button, Card, DataTable, EmptyState, Spinner, StatCard } from '../../components/ui'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatDateTime } from '../../utils/format'
@@ -10,7 +10,6 @@ import {
   getSyncLog,
   pingSite,
   syncSite,
-  toggleSiteLink,
 } from '../../services/siteService'
 
 const TONE = { ONLINE: 'ok', DEGRADED: 'warn', OFFLINE: 'bad' }
@@ -18,6 +17,7 @@ const AUTO_REFRESH_MS = 10000
 
 // "2 phút trước", "vừa xong"
 function timeAgo(iso) {
+  if (!iso) return '—'
   const sec = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
   if (sec < 60) return 'vừa xong'
   const min = Math.floor(sec / 60)
@@ -33,7 +33,7 @@ const FRAGMENTS = [
   { table: 'ChiTietHoaDon', type: 'Phân mảnh ngang dẫn xuất', flow: 'Chi nhánh → Central', note: 'Đi theo hóa đơn mà nó thuộc về' },
 ]
 
-function SiteCard({ site, busy, notice, onPing, onSync, onToggle }) {
+function SiteCard({ site, busy, notice, onPing, onSync }) {
   const isCentral = site.kind === 'central'
   return (
     <div className="flex flex-col rounded-xl border border-ink/10 bg-card p-5">
@@ -54,7 +54,9 @@ function SiteCard({ site, busy, notice, onPing, onSync, onToggle }) {
         </div>
         <div className="flex justify-between gap-3">
           <dt className="text-ink/60">Độ trễ</dt>
-          <dd className="font-semibold tabular-nums text-ink">{site.status === SITE_STATUS.OFFLINE ? '—' : `${site.latencyMs} ms`}</dd>
+          <dd className="font-semibold tabular-nums text-ink">
+            {site.latencyMs == null ? '—' : `${site.latencyMs} ms`}
+          </dd>
         </div>
         <div className="flex justify-between gap-3">
           <dt className="text-ink/60">{isCentral ? 'Tổng hợp gần nhất' : 'Đồng bộ gần nhất'}</dt>
@@ -63,7 +65,9 @@ function SiteCard({ site, busy, notice, onPing, onSync, onToggle }) {
         {!isCentral && (
           <div className="flex justify-between gap-3">
             <dt className="text-ink/60">Chờ đồng bộ</dt>
-            <dd className="font-semibold tabular-nums text-ink">{site.pending} thay đổi</dd>
+            <dd className="font-semibold tabular-nums text-ink">
+              {site.pending == null ? '—' : `${site.pending} thay đổi`}
+            </dd>
           </div>
         )}
       </dl>
@@ -75,20 +79,9 @@ function SiteCard({ site, busy, notice, onPing, onSync, onToggle }) {
           Kiểm tra
         </Button>
         {!isCentral && (
-          <>
-            <Button size="sm" icon={RefreshCw} loading={busy === 'sync'} disabled={!!busy && busy !== 'sync'} onClick={onSync}>
-              Đồng bộ ngay
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={site.status === SITE_STATUS.OFFLINE ? Plug : Unplug}
-              title={site.status === SITE_STATUS.OFFLINE ? 'Nối lại kết nối (giả lập)' : 'Ngắt kết nối (giả lập)'}
-              aria-label={site.status === SITE_STATUS.OFFLINE ? 'Nối lại kết nối' : 'Ngắt kết nối thử'}
-              disabled={!!busy}
-              onClick={onToggle}
-            />
-          </>
+          <Button size="sm" icon={RefreshCw} loading={busy === 'sync'} disabled={!!busy && busy !== 'sync'} onClick={onSync}>
+            Đồng bộ ngay
+          </Button>
         )}
       </div>
     </div>
@@ -98,7 +91,7 @@ function SiteCard({ site, busy, notice, onPing, onSync, onToggle }) {
 export default function SiteStatusPage() {
   const sitesQ = useAsyncData(getSites, [])
   const logQ = useAsyncData(() => getSyncLog({ limit: 30 }), [])
-  const [busy, setBusy] = useState({}) // { siteId: 'ping' | 'sync' | 'toggle' }
+  const [busy, setBusy] = useState({}) // { siteId: 'ping' | 'sync' }
   const [notice, setNotice] = useState({}) // { siteId: { tone, text } }
 
   const { reload: reloadSites } = sitesQ
@@ -134,10 +127,13 @@ export default function SiteStatusPage() {
   const sites = sitesQ.data ?? []
   const branches = sites.filter((s) => s.kind === 'branch')
   const online = sites.filter((s) => s.status !== SITE_STATUS.OFFLINE).length
-  const pending = branches.reduce((sum, s) => sum + s.pending, 0)
-  const alive = sites.filter((s) => s.status !== SITE_STATUS.OFFLINE)
+  const pending = branches.reduce((sum, s) => sum + (s.pending ?? 0), 0)
+  const alive = sites.filter((s) => s.status !== SITE_STATUS.OFFLINE && s.latencyMs != null)
   const avgLatency = alive.length ? Math.round(alive.reduce((sum, s) => sum + s.latencyMs, 0) / alive.length) : 0
-  const lastSync = branches.length ? branches.reduce((a, b) => (new Date(a.lastSyncAt) > new Date(b.lastSyncAt) ? a : b)).lastSyncAt : null
+  const lastSync = branches
+    .map((s) => s.lastSyncAt)
+    .filter(Boolean)
+    .sort((a, b) => new Date(b) - new Date(a))[0] ?? null
   const siteName = (id) => sites.find((s) => s.siteId === id)?.name ?? id
 
   const logColumns = [
@@ -151,7 +147,9 @@ export default function SiteStatusPage() {
       header: 'Kết quả',
       render: (r) => (
         <div>
-          <Badge tone={r.result === 'OK' ? 'ok' : 'bad'}>{r.result === 'OK' ? 'Thành công' : 'Thất bại'}</Badge>
+          <Badge tone={r.result === 'OK' ? 'ok' : r.result === 'RETRY' ? 'warn' : 'bad'}>
+            {r.result === 'OK' ? 'Thành công' : r.result === 'RETRY' ? 'Thử lại' : 'Thất bại'}
+          </Badge>
           {r.message && <p className="mt-1 text-xs text-ink/50">{r.message}</p>}
         </div>
       ),
@@ -187,7 +185,7 @@ export default function SiteStatusPage() {
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <StatCard icon={Wifi} tone={online === sites.length ? 'ok' : 'bad'} label="Site đang kết nối" value={`${online}/${sites.length}`} hint="Gồm Central và 3 chi nhánh" />
+            <StatCard icon={Wifi} tone={online === sites.length ? 'ok' : 'bad'} label="Site đang kết nối" value={`${online}/${sites.length}`} hint="Gồm Central và các chi nhánh" />
             <StatCard icon={Database} tone={pending > 40 ? 'warn' : 'accent'} label="Chờ đồng bộ" value={pending} hint="Thay đổi chưa về Central" />
             <StatCard icon={Clock} label="Đồng bộ gần nhất" value={<span className="whitespace-nowrap text-xl">{lastSync ? timeAgo(lastSync) : '—'}</span>} />
             <StatCard icon={Activity} label="Độ trễ trung bình" value={`${avgLatency} ms`} hint="Các site đang kết nối" />
@@ -210,10 +208,10 @@ export default function SiteStatusPage() {
                 onSync={() =>
                   run(s.siteId, 'sync', async () => {
                     const r = await syncSite(s.siteId)
-                    return `Đã đồng bộ ${r.records} thay đổi về Central`
+                    if (r.started) return `Đã bắt đầu đồng bộ (${r.records} thay đổi đang chờ)`
+                    return r.records > 0 ? `Đã đồng bộ ${r.records} thay đổi về Central` : 'Đã đồng bộ xong'
                   })
                 }
-                onToggle={() => run(s.siteId, 'toggle', () => toggleSiteLink(s.siteId).then(() => ''))}
               />
             ))}
           </div>

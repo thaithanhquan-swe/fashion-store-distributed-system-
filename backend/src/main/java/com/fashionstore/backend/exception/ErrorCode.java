@@ -45,6 +45,12 @@ public enum ErrorCode {
     INVOICE_CANNOT_CANCEL(1036, "Chỉ có thể hủy hóa đơn đã thanh toán", HttpStatus.CONFLICT),
     INVOICE_STOCK_OVERFLOW(1037, "Số lượng tồn vượt giới hạn khi hoàn hàng", HttpStatus.CONFLICT),
     ACCOUNT_NOT_FOUND(1038, "Không tìm thấy tài khoản", HttpStatus.NOT_FOUND),
+    SITE_NOT_FOUND(1039, "Không tìm thấy site", HttpStatus.NOT_FOUND),
+    SITE_UNREACHABLE(1040, "Site không phản hồi", HttpStatus.SERVICE_UNAVAILABLE),
+    SITE_SYNC_FAILED(1041, "Đồng bộ site thất bại, vui lòng kiểm tra kết nối tới Central", HttpStatus.BAD_GATEWAY),
+    SITE_CANNOT_SYNC(1042, "Central là nơi nhận dữ liệu, không cần đồng bộ", HttpStatus.BAD_REQUEST),
+    SITE_MONITORING_FAILED(1043, "Không đọc được dữ liệu giám sát site", HttpStatus.INTERNAL_SERVER_ERROR),
+    CENTRAL_UNREACHABLE(1044, "Không kết nối được Central", HttpStatus.SERVICE_UNAVAILABLE),
     UNCATEGORIZED_EXCEPTION(9999, "Lỗi hệ thống", HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final int code;

@@ -7,8 +7,8 @@
 Đã tạo cấu trúc `database/`, `backend/`, `frontend/` và `docs/` theo mục 12.
 
 - **Database:** Đầy đủ 8 script SQL cho cả Central (Fashion_Central) và 3 site (Fashion_Store). Đã cấu hình Linked Server, Merge Replication (Mô hình B1 chốt), trigger kiểm soát chi nhánh/chỉ đọc, Stored Procedures phân tán và Seed data 100 sản phẩm.
-- **Backend:** Spring Boot REST API — 12 controller, 50 endpoint, 73 test pass.
-- **Frontend:** React + Vite — 30 trang, 10/11 service gọi API thật (chỉ siteService còn mock).
+- **Backend:** Spring Boot REST API — 13 controller, 55 endpoint, 73 test pass.
+- **Frontend:** React + Vite — 30 trang, 11/11 service gọi API thật (bao gồm trạng thái site).
 - **Phân tán:** Đã hoàn thiện 100% các script phân tán (Mô hình B1 Merge Replication, Linked Server 4 chiều, SP phân tán, Seed data).
 
 Tài liệu:
@@ -614,6 +614,17 @@ Xem tồn kho
 Quản lý khách hàng
 Bán hàng
 Xem hóa đơn
+Giám sát trạng thái site (linked server + Merge Replication)
+```
+
+API giám sát phân tán (trang `/admin/sites`):
+
+```text
+GET  /api/sites                  Danh sách Central + các site: online/offline/latency
+GET  /api/sites/summary          Tóm tắt cho Topbar (Admin/Manager/Staff, lọc theo branchId)
+GET  /api/sites/sync-log         Nhật ký các phiên Merge Agent gần đây
+POST /api/sites/{siteId}/ping    Kiểm tra linked server, trả độ trễ
+POST /api/sites/{siteId}/sync    Khởi động Merge Agent (Central) hoặc chạy SP đồng bộ (site)
 ```
 
 Backend không cần quá phức tạp vì trọng tâm của đồ án là **Cơ sở dữ liệu phân tán**.

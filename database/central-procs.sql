@@ -285,5 +285,54 @@ BEGIN
 END;
 GO
 
+-- -------------------------------------------------
+-- sp_ChuyenKho_PhanTan: Chuyển kho phân tán giữa 2 site (dùng 2PC / MSDTC)
+-- Chạy trên Central để điều phối chuyển tồn kho giữa Q1 và Q7
+-- -------------------------------------------------
+CREATE OR ALTER PROCEDURE [dbo].[sp_ChuyenKho_PhanTan]
+    @MaSanPham varchar(10),
+    @SoLuongChuyen int
+AS
+BEGIN
+    SET NOCOUNT ON;
+    SET XACT_ABORT ON;                 -- lỗi ở đâu thì rollback toàn bộ
+
+    IF @SoLuongChuyen <= 0
+        THROW 50001, N'Số lượng phải lớn hơn 0.', 1;
+
+    BEGIN DISTRIBUTED TRANSACTION;
+
+        -- Q1 (CN1) trừ kho
+        UPDATE [SITE_Q1].[Fashion_Store].[dbo].[TonKho]
+        SET SoLuongTon = SoLuongTon - @SoLuongChuyen,
+            NgayCapNhat = GETDATE()
+        WHERE MaChiNhanh = 'CN1'
+          AND MaSanPham  = @MaSanPham
+          AND SoLuongTon >= @SoLuongChuyen;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+            THROW 50002, N'Q1 không đủ tồn kho để chuyển.', 1;
+        END
+
+        -- Q7 (CN2) cộng kho
+        UPDATE [SITE_Q7].[Fashion_Store].[dbo].[TonKho]
+        SET SoLuongTon = SoLuongTon + @SoLuongChuyen,
+            NgayCapNhat = GETDATE()
+        WHERE MaChiNhanh = 'CN2'
+          AND MaSanPham  = @MaSanPham;
+
+        IF @@ROWCOUNT = 0
+        BEGIN
+            ROLLBACK TRANSACTION;
+            THROW 50003, N'Q7 chưa có dòng tồn kho cho sản phẩm này.', 1;
+        END
+
+    COMMIT TRANSACTION;
+    PRINT N'sp_ChuyenKho_PhanTan: Đã chuyển ' + CAST(@SoLuongChuyen AS nvarchar(10)) + N' sản phẩm ' + @MaSanPham + N' từ Q1 sang Q7.';
+END;
+GO
+
 PRINT N'Central distributed procedures created.';
 GO

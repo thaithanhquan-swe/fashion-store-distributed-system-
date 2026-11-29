@@ -8,6 +8,18 @@ Phạm vi hiện tại của nhóm: **làm trước phần database, backend, fr
 (replication, linked server, stored procedure phân tán) làm sau, nhưng các quyết định dưới
 đây cần chốt sớm vì sửa lại schema sau này rất tốn công.
 
+> ## ✅ CẬP NHẬT 2026-11-04 (hoàn tất API trạng thái site)
+>
+> - **Backend:** thêm `SiteController` + `SiteService` (5 endpoint dưới `/api/sites`):
+>   danh sách site, tóm tắt cho Topbar, nhật ký đồng bộ, ping linked server và đồng bộ ngay.
+>   Ping dùng `sp_testlinkedserver`; số thay đổi chờ và lần đồng bộ gần nhất đọc từ
+>   `distribution.dbo.MSmerge_agents` + `sp_replmonitorhelpmergesession` + `sp_showpendingchanges`.
+> - **Frontend:** `siteService` gọi API thật; trang `/admin/sites` bỏ nút ngắt kết nối giả lập,
+>   xử lý `pending`/`lastSyncAt` null khi backend chạy trên máy site (không có database `distribution`).
+> - **Đã đóng:** B12, F06, F07, P3-03, P4-10.
+>
+> ---
+
 > ## ⚠️ CẬP NHẬT 2026-11-01 (Mô hình B1 Merge Replication & hoàn tất 100% SQL phân tán)
 >
 > **Đã hoàn thành toàn bộ phần phân tán trong source code:**
@@ -34,8 +46,8 @@ Phạm vi hiện tại của nhóm: **làm trước phần database, backend, fr
 > - Backend: 12 controller, 50 endpoint, 73 test pass; đã có entity `TonKho`, `ChiTietHoaDon`,
 >   API tồn kho, bán hàng (`POST /api/sales/checkout`), hóa đơn, dashboard 3 role, thống kê 5 endpoint,
 >   `branchId` trong `LoginResponse`, CORS 5173.
-> - Frontend: đủ 30 file trang (27 route menu + 7 route chi tiết); **10/11 service gọi API thật**
->   qua `src/api/client.js` (Bearer + refresh token + gom phân trang); chỉ `siteService` còn mock.
+> - Frontend: đủ 30 file trang (27 route menu + 7 route chi tiết); **11/11 service gọi API thật**
+>   qua `src/api/client.js` (Bearer + refresh token + gom phân trang).
 > - Database: đã có `database/Fashion_Central.sql` (8 bảng + `distributed_user` + `sp_DongBoSanPham`).
 > - Tài liệu: `docs/setup.md` đã viết lại thành runbook 4 máy; có `docs/PROJECT_STATUS.md`.
 >
@@ -84,8 +96,8 @@ Phạm vi hiện tại của nhóm: **làm trước phần database, backend, fr
 | 8 | SP tìm kiếm / sửa / xoá xuyên server | Chưa có | 100% |
 | 9 | Trigger | Chưa có | 100% |
 | 10 | Tài liệu thiết kế | Có mục tiêu nghiệp vụ, kiến trúc, phân quyền. **Thiếu**: ERD, lược đồ liên kết thực thể, quan hệ giữa các bảng, **sơ đồ định vị W/E/D/R/H/L**, sơ đồ phân mảnh vẽ tay, thiết kế vật lí tại các trạm, file kịch bản, phân tích chức năng theo vị trí | ~55% |
-| 11a | Chức năng nghiệp vụ (backend) | ✅ **Đã xong phần ứng dụng**: auth + phân quyền, nhân viên, tài khoản, chi nhánh, sản phẩm, khách hàng, tồn kho, bán hàng, chi tiết hóa đơn, hóa đơn, dashboard 3 role, thống kê. **Còn thiếu**: trạng thái site, API tổng hợp phân tán, idempotency checkout, cấu hình theo máy | ~90% |
-| 11b | Giao diện (frontend) | ✅ 30 file trang, đủ 27 route menu + 7 route chi tiết; 10/11 service gọi API thật. Xem mục 5 bên dưới | ~95% |
+| 11a | Chức năng nghiệp vụ (backend) | ✅ **Đã xong phần ứng dụng**: auth + phân quyền, nhân viên, tài khoản, chi nhánh, sản phẩm, khách hàng, tồn kho, bán hàng, chi tiết hóa đơn, hóa đơn, dashboard 3 role, thống kê, trạng thái site. **Còn thiếu**: API tổng hợp phân tán, idempotency checkout, cấu hình theo máy | ~92% |
+| 11b | Giao diện (frontend) | ✅ 30 file trang, đủ 27 route menu + 7 route chi tiết; 11/11 service gọi API thật. Xem mục 5 bên dưới | ~97% |
 
 **Cập nhật 2026-10-29: khoảng 50–55% nếu tính cả phần phân tán (phân tán vẫn ~0%).
 Riêng database + backend + frontend: khoảng 85–88%.** Con số 38% / 60% bên dưới là mốc lịch sử
@@ -188,7 +200,7 @@ database/
 3. 🟡 Thêm API bán hàng — hiện dùng `SalesService` (`POST /api/sales/checkout`) thay vì gọi
    stored procedure `usp_BanHang`; chưa có idempotency.
 4. ✅ Thêm API thống kê và báo cáo (doanh thu theo khoảng ngày, top sản phẩm, doanh số nhân viên).
-5. ❌ Thêm API trạng thái site (ping từng linked server).
+5. ✅ Thêm API trạng thái site (ping từng linked server) — `GET /api/sites`, `POST /api/sites/{siteId}/ping`.
 6. ❌ Thêm API tổng hợp phân tán ở Central.
 7. ✅ Bổ sung `branchId` vào `LoginResponse` (cột `NhanVien.MaChiNhanh` đã có sẵn).
 8. ✅ Thêm các API GET còn thiếu: `/employees`, `/accounts`, `/branches`, `/api/invoices`.
@@ -198,9 +210,8 @@ database/
 
 ### Giai đoạn 3 - Frontend
 
-✅ **Cơ bản xong** (xem mục 5): đủ 30 trang, 10/11 service gọi API thật, lint + build sạch.
-Còn lại: `siteService` (chờ API trạng thái site), rà trạng thái tải/lỗi/rỗng từng trang,
-và chốt mã chi nhánh ở `config/branches.js`.
+✅ **Cơ bản xong** (xem mục 5): đủ 30 trang, 11/11 service gọi API thật, lint + build sạch.
+Còn lại: rà trạng thái tải/lỗi/rỗng từng trang và chốt mã chi nhánh ở `config/branches.js`.
 
 ### Giai đoạn 4 - Phân tán
 
@@ -237,7 +248,7 @@ Bám đúng trình tự mẫu GV mục I và II:
 30 file `.jsx` trong `frontend/src/pages/`, phủ **27 route menu** (`config/nav.js`) + **7 route chi tiết**
 (`EXTRA_PAGES` trong `App.jsx`). Không còn trang "đang xây dựng".
 
-**10/11 service gọi API thật** qua `frontend/src/api/client.js`:
+**11/11 service gọi API thật** qua `frontend/src/api/client.js`:
 
 | Service | Endpoint chính |
 | --- | --- |
@@ -251,7 +262,7 @@ Bám đúng trình tự mẫu GV mục I và II:
 | `invoiceService` | `/api/invoices` + `POST /api/sales/checkout` |
 | `productService` | `/api/products` |
 | `statisticsService` | `/api/statistics/*` (doanh thu, chuỗi ngày, chi nhánh, top SP, nhân viên) |
-| ~~`siteService`~~ | ❌ **vẫn mock** — chờ API trạng thái site (P3-03) |
+| `siteService` | `/api/sites`, `/api/sites/summary`, `/api/sites/sync-log`, `POST /api/sites/{id}/ping`, `POST /api/sites/{id}/sync` |
 
 Hạ tầng dùng chung:
 - `src/api/client.js`: gắn `Bearer`, tự refresh khi 401 một lần, phát `SESSION_EXPIRED_EVENT`,
@@ -264,7 +275,6 @@ Hạ tầng dùng chung:
 
 | Trang | Route | Tình trạng |
 | --- | --- | --- |
-| Trạng thái Site | `/admin/sites` | Dùng `siteService` mock; cần API ping linked server |
 | Tồn kho toàn chuỗi (Admin) | `/admin/inventory` tab "Toàn chuỗi" | Ghép từ `/api/inventory` theo chi nhánh; chưa có endpoint tổng hợp thật |
 | Chi tiết khách hàng | `/staff/customers/:id`, ... | Đã gọi API; cần kiểm tra lại trạng thái lỗi/rỗng sau khi có seed |
 
@@ -283,5 +293,5 @@ Hạ tầng dùng chung:
 - **Lint**: `eslint-plugin-react-hooks` bản mới có luật `react-hooks/set-state-in-effect`;
   `useAsyncData` suy luận `loading` từ khoá request, chỉ `setState` trong callback promise.
 - **Thanh cuộn sidebar**: class `.sidebar-scroll` trong `index.css`, gắn vào `<nav>` của `Sidebar.jsx`.
-- **Mock còn lại**: `mockData.js` + `mockStore.js` chỉ còn `siteService` dùng; giữ lại để demo offline.
-  Khi xong P4-10 thì xoá dần (P4-11).
+- **Mock còn lại**: không còn service nào dùng `mockData.js` / `mockStore.js`; giữ file lại để demo offline.
+  Có thể xoá dần khi chốt P4-11.

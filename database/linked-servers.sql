@@ -17,7 +17,7 @@ GO
 -- -------------------------------------------------
 
 -- "central" on the Central machine, "site" on Q1 / Q7 / Thủ Đức
-:setvar Role "central"
+:setvar Role "site"
 
 -- Machine name or IP + port of each node.
 -- This project uses the named instance FASHION on fixed port 14333, so append
@@ -27,6 +27,7 @@ GO
 :setvar Q1Host      "26.186.136.11,14333"
 :setvar Q7Host      "26.10.141.36,14333"
 :setvar TDHost      "26.143.138.168,14333"
+-- :setvar TDHost      "26.132.58.176,14333"
 
 -- Must match the password used when the login was created (site/Central scripts)
 :setvar DistributedPassword "Fashion@123456"

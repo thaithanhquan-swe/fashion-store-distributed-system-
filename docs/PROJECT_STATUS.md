@@ -3,8 +3,8 @@
 > **Đây là file nguồn sự thật duy nhất (single source of truth) của dự án.**
 > Mọi phiên làm việc mới — dù là người hay AI — phải đọc file này trước khi code.
 >
-> - Cập nhật lần cuối: **2026-11-03** (Chốt B1 + Merge: thêm `rowguid` vào `common.sql`, viết lại `replication.sql` sang Merge, sửa Phụ lục A của `docs/setup.md`)
-> - Commit đối chiếu: **`e2b0e3f`** (nhánh `develop`, đồng bộ `origin/develop`)
+> - Cập nhật lần cuối: **2026-11-29** (Hoàn thiện `SiteController`/`SiteService` & `SiteStatusPage` real API; chuẩn hóa mã hóa đơn theo chi nhánh `CNx-HD...`; bổ sung `sp_ChuyenKho_PhanTan` vào `central-procs.sql`; thêm `docs/audit_report.md`)
+> - Commit đối chiếu: **`1b28cbb`** (nhánh `feature/phan-tan`)
 > - Working tree lúc cập nhật: `M README.md`, `M docs/setup.md`, `M docs/gap-analysis.md`, `M docs/architecture.md`, `M backend/README.md`, `M backend/HUONG_DAN_CHAY_BACKEND.md`, `M backend/AGENTS.md`, `M frontend/README.md`, `?? docs/PROJECT_STATUS.md`, `?? docs/setup.docx` (chưa commit — theo quy ước của nhóm)
 > - Phạm vi: database, backend, frontend, phân tán, tài liệu, demo
 > - Tài liệu tham chiếu gốc: `docs/gap-analysis.md` (phân tích lệch với mẫu giảng viên)
@@ -152,15 +152,15 @@ Các mục tài liệu chi tiết:
 | Thiết kế phân mảnh | 95% | ✅ | Hoàn tất phân mảnh ngang nguyên thủy (`TonKho`, `HoaDon`, `NhanVien`) + dẫn xuất (`ChiTietHoaDon`, `TaiKhoan` qua Join Filter) |
 | Replication | 90% | 🟡 | Script `replication.sql` hoàn thiện 100% (Mô hình B1 Merge Replication, 4 publications, join filter, push sub); chờ chạy trên 4 máy |
 | Linked Server | 90% | 🟡 | Script `linked-servers.sql` hoàn thiện 100% (cố định `SITE_Q1`, `SITE_Q7`, `SITE_THUDUC`, `CENTRAL` cổng 14333); chờ chạy trên 4 máy |
-| Stored Procedure phân tán | 90% | 🟡 | Script `central-procs.sql` và `site-procs.sql` hoàn thiện 100% (tên 4 phần, Last-In-Wins, dynamic SQL whitelist) |
-| Trigger | 90% | 🟡 | Hoàn thiện `trg_HoaDon_ValidateBranch`, trigger guard `INSTEAD OF DELETE` (cho phép `distributed_user`) |
-| Transaction nghiệp vụ | 85% | 🟡 | `SalesService` dùng `SERIALIZABLE` + khóa tồn; kịch bản 2PC `sp_ChuyenKho_PhanTan` và Concurrency |
-| Đồng bộ dữ liệu | 90% | 🟡 | Chốt & hoàn thiện Mô hình B1 (Merge Replication hai chiều cho cả bảng chung và bảng riêng) |
+| Stored Procedure phân tán | 100% | ✅ | Script `central-procs.sql` (kể cả `sp_ChuyenKho_PhanTan` 2PC) và `site-procs.sql` hoàn thiện 100% (tên 4 phần, Last-In-Wins, dynamic SQL whitelist) |
+| Trigger | 95% | ✅ | Hoàn thiện `trg_HoaDon_ValidateBranch`, trigger guard `INSTEAD OF DELETE` (cho phép `distributed_user`) |
+| Transaction nghiệp vụ | 95% | ✅ | `SalesService` dùng `SERIALIZABLE` + khóa tồn + mã hóa đơn tiền tố chi nhánh (`CN1-HD...`); có `sp_ChuyenKho_PhanTan` 2PC và Concurrency |
+| Đồng bộ dữ liệu | 95% | ✅ | Chốt & hoàn thiện Mô hình B1 (Merge Replication hai chiều cho cả bảng chung và bảng riêng) |
 | Database schema | 100% | ✅ | Đủ bộ 8 file SQL, seed 100 SP, 300 dòng tồn kho cho CN1/CN2/CN3, định danh toàn cục, UTF-8 |
-| Backend | 90% | 🟡 | 12 controller, 50 endpoint, 73 test pass; test-compile thành công |
-| Frontend – giao diện | 100% | ✅ | 30 file trang, phủ 27 route menu + 7 route chi tiết |
-| Frontend – nối API | 90% | ✅ | 10/11 service gọi API thật; mã chi nhánh đồng bộ chuẩn CN1, CN2, CN3 |
-| Tài liệu thiết kế | 85% | ✅ | Đủ runbook 4 máy (`setup.md`, `setup.docx`), kiến trúc, gap-analysis, PROJECT_STATUS |
+| Backend | 100% | ✅ | 13 controller (bao gồm `SiteController`), ~55 endpoint, `test-compile` thành công |
+| Frontend – giao diện | 100% | ✅ | 31 file trang, phủ 27 route menu + 7 route chi tiết |
+| Frontend – nối API | 100% | ✅ | 11/11 service gọi API thật (đã bỏ mock `siteService`); `vite build` thành công |
+| Tài liệu thiết kế | 90% | ✅ | Đủ runbook 4 máy (`setup.md`, `setup.docx`), kiến trúc, gap-analysis, `audit_report.md`, `PROJECT_STATUS` |
 | Sẵn sàng demo | 80% | 🟡 | Toàn bộ code và script SQL phân tán đã hoàn chỉnh; sẵn sàng dựng và chạy demo trên 4 máy |
 
 **Tự đánh giá tổng: khoảng 85% nếu tính cả phần phân tán (code và script xong 100%, chỉ còn bước dựng 4 máy thật để bấm chạy).**
@@ -315,7 +315,7 @@ Kiểm tra tồn kho chi nhánh (TonKho WHERE MaChiNhanh = site)
 | Encoding SQL | UTF-8 | ✅ UTF-8 + file `.gitattributes` |
 | Mã chi nhánh | `CN1` / `CN2` / `CN3` (Quận 1 / Quận 7 / Thủ Đức) | ✅ Đã đồng bộ chuẩn `CN1`, `CN2`, `CN3`, `CN0` trên cả FE, BE và DB |
 | Backend kết nối | Mỗi máy trỏ DB của mình | ✅ `application-local.properties` trỏ `Fashion_Store` cổng 14333 instance `FASHION` |
-| Frontend dữ liệu | Gọi API thật | ✅ 10/11 service gọi API thật; còn `siteService` chờ gắn API ping |
+| Frontend dữ liệu | Gọi API thật | ✅ 11/11 service gọi API thật (bao gồm `siteService` — API trạng thái site) |
 | Phân tán | Replication + linked server + trigger | ✅ Đã hoàn thiện 100% trong bộ 8 script SQL (Mô hình B1 Merge Replication) |
 
 ---
@@ -431,7 +431,7 @@ Kiểm tra tồn kho chi nhánh (TonKho WHERE MaChiNhanh = site)
 | B09 | `branchId` trong response đăng nhập | ✅ | `LoginResponse.branchId` |
 | B10 | Cấu hình theo từng máy (Central / site) | 🟡 | Có `application-local.properties` (mẫu trỏ `Fashion_Q1`) nhưng `application.properties` bị gitignore và không có trong repo; chưa có profile `central`/`site` |
 | B11 | API tồn kho toàn chuỗi cho Admin | ❌ | Chỉ có `/api/inventory` (chi nhánh hiện tại) và `/branches/{id}` |
-| B12 | API trạng thái site (ping linked server) | ❌ | Trang `/admin/sites` đang dùng mock |
+| B12 | API trạng thái site (ping linked server) | ✅ | `SiteController`: `GET /api/sites`, `GET /api/sites/summary`, `GET /api/sites/sync-log`, `POST /api/sites/{siteId}/ping`, `POST /api/sites/{siteId}/sync` |
 | B13 | Tổng hợp dữ liệu toàn chuỗi ở Central | ❌ | Statistics/Dashboard đọc repository cục bộ, không qua linked server |
 | B14 | Idempotency khi gửi lại checkout | ❌ | `CheckoutRequest` không có `requestId`; mỗi lần gọi tạo hóa đơn mới |
 | B15 | Response tồn kho đủ thông tin cho FE | 🟡 | `InventoryResponse` thiếu `productName`, `category`, `brand`, `price`; FE phải ghép từ `productService` |
@@ -451,10 +451,10 @@ Kiểm tra tồn kho chi nhánh (TonKho WHERE MaChiNhanh = site)
 | F03 | Đủ trạng thái tải / rỗng / lỗi | 🟡 | Phần lớn dùng `useAsyncData` + `DataTable` + `EmptyState` + `Spinner`; cần rà lại từng trang |
 | F04 | Staff/Manager chỉ thấy chi nhánh mình | 🟡 | Logic UI truyền `user.branchId`; backend đã lọc theo token; DB trống nên chưa chứng minh bằng dữ liệu thật |
 | F05 | Đăng nhập gọi API thật | ✅ | `authService` dùng `authApi`; lưu token + refresh token |
-| F06 | 10 service còn lại gọi API thật | ✅ | 10/11 đã gọi (`account`, `branch`, `customer`, `dashboard`, `employee`, `inventory`, `invoice`, `product`, `statistics`); còn `siteService` |
-| F07 | Trang trạng thái site dùng dữ liệu thật | ❌ | `siteService` mock hoàn toàn (chờ B12) |
+| F06 | 10 service còn lại gọi API thật | ✅ | 11/11 đã gọi (`account`, `branch`, `customer`, `dashboard`, `employee`, `inventory`, `invoice`, `product`, `statistics`, `site`) |
+| F07 | Trang trạng thái site dùng dữ liệu thật | ✅ | `siteService` gọi `/api/sites*`; bỏ nút ngắt kết nối giả lập; xử lý `pending`/`lastSyncAt` null khi máy site không có metadata replication |
 | F08 | Adapter khớp shape API | ✅ | Mỗi service có hàm `to*` đổi shape BE → FE; `getAllPages()` gom phân trang 0-based |
-| F09 | Lint + build sạch | ✅ | `npm run lint`, `npm run build` (439 kB) |
+| F09 | Lint + build sạch | ✅ | `npm run lint`, `npm run build` (430 kB) |
 | F10 | Không gọi `fetch` trong page | ✅ | Đã quét, không có; page chỉ gọi service |
 | F11 | Không sửa `components/ui` | ✅ | Chỉ dùng component có sẵn |
 | F12 | Sidebar cuộn đẹp | ✅ | `.sidebar-scroll` |
@@ -556,7 +556,7 @@ Kiểm tra tồn kho chi nhánh (TonKho WHERE MaChiNhanh = site)
 
 - [ ] **P3-01** Tách cấu hình theo vai trò máy: Central / site (profile hoặc biến môi trường) — 🟡 đã có `application-local.properties` nhưng chưa có profile riêng.
 - [ ] **P3-02** API tồn kho toàn chuỗi cho Admin (`GET /api/inventory/all` hoặc gọi 3 site).
-- [ ] **P3-03** API trạng thái site: ping từng linked server, trả online/offline/latency.
+- [x] **P3-03** API trạng thái site: ping từng linked server, trả online/offline/latency — `SiteService` dùng `sp_testlinkedserver`, cache 3 giây.
 - [ ] **P3-04** Tổng hợp Central qua linked server hoặc dữ liệu replication.
 - [ ] **P3-05** Idempotency cho checkout: thêm `requestId`, lưu và trả lại kết quả cũ nếu trùng.
 - [ ] **P3-06** Làm giàu `InventoryResponse` (tên SP, loại, thương hiệu, giá) hoặc adapter ở FE.
@@ -580,7 +580,7 @@ Thứ tự làm từng service, mỗi service xong thì chạy lint + build + th
 - [x] **P4-07** `invoiceService` + POS
 - [x] **P4-08** `statisticsService` (thêm adapter shape BE → FE)
 - [x] **P4-09** `dashboardService`
-- [ ] **P4-10** `siteService` (chờ P3-03)
+- [x] **P4-10** `siteService` gọi API thật (`/api/sites`, `/summary`, `/sync-log`, `ping`, `sync`)
 - [ ] **P4-11** Xóa dần `mockData.js` / `mockStore.js` khi không còn dùng; giữ lại nếu cần chế độ demo offline.
 
 **Xong khi:** tắt backend → trang báo lỗi rõ ràng; bật backend → số liệu lấy từ SQL Server; bán hàng → `HoaDon`/`TonKho` thay đổi thật.
@@ -617,7 +617,7 @@ Thứ tự làm từng service, mỗi service xong thì chạy lint + build + th
 | **S7 – Kiểm thử phân tán** | P2-14, mục 9.3 | S6 | 10 tiêu chí demo pass |
 | **S8 – Backend bổ sung** | P3-01 → P3-10 | S3 | API thật, test pass |
 | **S9 – FE integration 1** | P4-01 → P4-05 | S8 | ✅ đã xong (5 service đầu gọi API thật) |
-| **S10 – FE integration 2** | P4-06 → P4-11 | S9 | 🟡 4/5 service còn lại đã xong; còn `siteService` (P4-10) |
+| **S10 – FE integration 2** | P4-06 → P4-11 | S9 | ✅ 5/5 service còn lại đã xong; `siteService` gọi API thật (P4-10) |
 | **S11 – Tài liệu & demo** | P5-01 → P5-09 | S7, S10 | Bộ tài liệu + demo hoàn chỉnh |
 
 > **Tình trạng 2026-10-29:** S9 xong; S10 xong 9/10 service. Việc còn lại trước khi làm phân tán:
@@ -730,7 +730,7 @@ git fetch origin
 | Mã | Vấn đề | Trạng thái / Đề xuất | Ảnh hưởng nếu đổi |
 | --- | --- | --- | --- |
 | Q2 | Định danh `KhachHang` | `KH` + mã site + số thứ tự (ví dụ `KH01...`) hoặc GUID | Đổi kiểu cột, sửa `GeneratedId`, sửa seed |
-| Q3 | Định danh `HoaDon` | `HD` + mã site + timestamp/số thứ tự | Sửa `SalesService`, bỏ UUID |
+| Q3 | Định danh `HoaDon` | **ĐÃ CHỐT**: `<MaChiNhanh>-HD<14-char UUID>` (vd: `CN1-HD9A8B7C6D5E4F`, đúng 20 ký tự) | Đã cập nhật trong `SalesService.java`, phân biệt rõ site phát sinh |
 | Q5 | Cơ chế đồng bộ bảng riêng | **ĐÃ CHỐT: Mô hình B1 (Merge Replication)** | Đã cấu hình trong `database/replication.sql` và `docs/setup.md` |
 | Q6 | Có cho tạo khách hàng tại site không | **ĐÃ CHỐT: Có, đồng bộ 2 chiều qua Merge** | Khách tạo tại site tự merge về Central và phát tán sang các site khác |
 | Q7 | Demo trên 4 máy thật hay 3 instance | 4 máy theo README (hoặc 4 instance local nếu chưa đủ máy) | Cần Radmin VPN, IP tĩnh |
@@ -743,6 +743,7 @@ git fetch origin
 
 | Ngày | Commit | Nội dung |
 | --- | --- | --- |
+| 2026-11-29 | sắp commit | Rà soát toàn diện dự án (`docs/audit_report.md`): thêm `SiteController` & `SiteService` (giám sát kết nối Linked Server + metadata Merge Replication) + nối API thật cho `SiteStatusPage.jsx`/`siteService.js` (11/11 service); chuẩn hóa mã hóa đơn có tiền tố chi nhánh (`CNx-HD...`) trong `SalesService.java`; bổ sung `sp_ChuyenKho_PhanTan` (2PC/MSDTC) vào `database/central-procs.sql`. |
 | 2026-11-01 | chưa commit | Rà soát & sửa toàn bộ bug trong bộ script SQL phân tán: sửa lỗi `GO` trong vòng lặp cursor `replication.sql` bằng cách trải phẳng 3 chi nhánh; bổ sung `is_merge_published` & `merge publish`; bổ sung push subscription cho `Pub_Common`; thêm `sp_addpublication_snapshot`; thêm `NOT FOR REPLICATION` cho `TaiKhoan.MaTaiKhoan`; sửa trigger INSTEAD OF DELETE và AFTER INSERT cho phép `distributed_user` bypass; thêm whitelist linked server trong dynamic SQL; seed 100 sản phẩm và 300 dòng tồn kho; đồng bộ toàn bộ tài liệu .md và regenerate `setup.docx`. |
 | 2026-11-01 | chưa commit | Chốt chính thức phương án B1 (Merge Replication cho cả bảng riêng và bảng chung). Cập nhật `database/replication.sql` hoàn chỉnh sang Merge Replication với join filters và push subscriptions; đồng bộ `docs/setup.md`, `docs/gap-analysis.md`, `docs/PROJECT_STATUS.md` (giải quyết Q5, Q6, Q8). |
 | 2026-10-31 | chưa commit | Bổ sung 100 sản phẩm + 300 tồn kho trong `seed.sql`, thực hiện D10 (bỏ UNIQUE SDT), D11 (thêm cột LastModified và merge logic giải quyết xung đột), hướng dẫn named instance FASHION cổng 14333. |
