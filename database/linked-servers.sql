@@ -17,7 +17,8 @@ GO
 -- -------------------------------------------------
 
 -- "central" on the Central machine, "site" on Q1 / Q7 / Thủ Đức
-:setvar Role "site"
+-- PHẢI đổi thành "site" khi chạy trên 3 máy chi nhánh.
+:setvar Role "central"
 
 -- Machine name or IP + port of each node.
 -- This project uses the named instance FASHION on fixed port 14333, so append

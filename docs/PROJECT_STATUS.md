@@ -3,9 +3,9 @@
 > **Đây là file nguồn sự thật duy nhất (single source of truth) của dự án.**
 > Mọi phiên làm việc mới — dù là người hay AI — phải đọc file này trước khi code.
 >
-> - Cập nhật lần cuối: **2026-11-29** (Hoàn thiện `SiteController`/`SiteService` & `SiteStatusPage` real API; chuẩn hóa mã hóa đơn theo chi nhánh `CNx-HD...`; bổ sung `sp_ChuyenKho_PhanTan` vào `central-procs.sql`; thêm `docs/audit_report.md`)
-> - Commit đối chiếu: **`1b28cbb`** (nhánh `feature/phan-tan`)
-> - Working tree lúc cập nhật: `M README.md`, `M docs/setup.md`, `M docs/gap-analysis.md`, `M docs/architecture.md`, `M backend/README.md`, `M backend/HUONG_DAN_CHAY_BACKEND.md`, `M backend/AGENTS.md`, `M frontend/README.md`, `?? docs/PROJECT_STATUS.md`, `?? docs/setup.docx` (chưa commit — theo quy ước của nhóm)
+> - Cập nhật lần cuối: **2026-12-01** (Sửa `audit_report.md` khớp thiết kế replication thực tế: 3 publication, `ChiNhanh` không publish; dọn DTO thừa; trả `linked-servers.sql` về role `central`; đóng `P3-07`)
+> - Commit đối chiếu: **`d5a7f58`** (nhánh `feature/phan-tan`)
+> - Working tree lúc cập nhật: `?? docs/Bao_Cao_Do_An_CSDLPT.docx` (chưa commit — chờ chốt)
 > - Phạm vi: database, backend, frontend, phân tán, tài liệu, demo
 > - Tài liệu tham chiếu gốc: `docs/gap-analysis.md` (phân tích lệch với mẫu giảng viên)
 > - Mẫu giảng viên: `[6][4]TONG HOP TOM TAT CAI DAT CSDL PT - QUAN LY THUC THI GIAO DICH- SV.pdf`
@@ -560,7 +560,7 @@ Kiểm tra tồn kho chi nhánh (TonKho WHERE MaChiNhanh = site)
 - [ ] **P3-04** Tổng hợp Central qua linked server hoặc dữ liệu replication.
 - [ ] **P3-05** Idempotency cho checkout: thêm `requestId`, lưu và trả lại kết quả cũ nếu trùng.
 - [ ] **P3-06** Làm giàu `InventoryResponse` (tên SP, loại, thương hiệu, giá) hoặc adapter ở FE.
-- [ ] **P3-07** Mã hóa đơn theo quy ước site (nếu P0 chốt).
+- [x] **P3-07** Mã hóa đơn theo quy ước site — `SalesService` sinh `CNx-HD...` (20 ký tự, tiền tố lấy từ `branchId`).
 - [ ] **P3-08** Bổ sung test: inventory, sales, product, customer, auth.
 - [ ] **P3-09** Thống nhất alias mã chi nhánh ở **tất cả** service (`StatisticsService`, `DashboardService`) thay vì chỉ `BranchService`/`InventoryService`.
 - [ ] **P3-10** Tạo `application.properties` mặc định (không chứa secret) hoặc hướng dẫn rõ profile `local`, để clone mới start được.
