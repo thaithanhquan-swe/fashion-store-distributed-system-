@@ -1531,6 +1531,7 @@ SELECT 'TD', * FROM SITE_THUDUC.[Fashion_Store].dbo.TonKho;
 | Lỗi | Nguyên nhân thường gặp | Cách xử lý |
 | --- | --- | --- |
 | `Login failed for user 'distributed_user'` | Chưa tạo login/user hoặc sai mật khẩu | Chạy lại mục 2.7, kiểm tra `sys.sql_logins` |
+| `Violation of UNIQUE KEY constraint 'UQ_TaiKhoan_TenDangNhap'` khi sync site | Proc `sp_DongBoNhanVien_TaiKhoan` bản cũ MERGE `TaiKhoan` theo `MaTaiKhoan` (là IDENTITY, khác nhau giữa các máy) | Chạy lại `sites/site-procs.sql` bản mới (MERGE theo `TenDangNhap`); nếu vẫn lỗi, tắt `app.bootstrap-accounts.enabled` rồi dựng lại DB site sạch |
 | `Cannot open database "Fashion_Store"` | Tên DB không khớp hoặc chưa tạo | Dùng đúng `Fashion_Store` (site) / `Fashion_Central` (Central); kiểm tra `sys.databases` |
 | `Login failed` / kết nối được instance mặc định nhưng **không thấy** `Fashion_Store` | Đang trỏ `localhost` hoặc `<IP>` (cổng 1433 = instance mặc định) | Đổi sang `localhost\FASHION` / `<IP>,14333` |
 | `TCP Provider: No connection could be made ... port 1433` | Đang dùng 1433 cho instance `FASHION` | Instance `FASHION` ở `14333`: sửa connection string, firewall, linked server `@datasrc` |
