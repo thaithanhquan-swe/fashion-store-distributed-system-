@@ -25,7 +25,7 @@ BEGIN
 END
 GO
 
-CREATE DATABASE [Fashion_Central];
+CREATE DATABASE [Fashion_Central] COLLATE Vietnamese_CI_AS;
 GO
 
 -- FULL recovery supports Merge replication (snapshot + change tracking).
