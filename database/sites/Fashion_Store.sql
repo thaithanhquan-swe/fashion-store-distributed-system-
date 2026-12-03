@@ -52,7 +52,7 @@ BEGIN
 END
 GO
 
-CREATE DATABASE [Fashion_Store];
+CREATE DATABASE [Fashion_Store] COLLATE Vietnamese_CI_AS;
 GO
 
 -- FULL recovery supports Merge replication (snapshot + change tracking).
