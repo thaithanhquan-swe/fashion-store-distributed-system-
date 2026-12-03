@@ -555,7 +555,7 @@ Tài khoản demo (mật khẩu `123456`): `staff.q1`, `manager.q1`, `staff.q7`,
 
 > ⚠️ **Bẫy hiện tại:** `backend/src/main/resources/application.properties` **bị gitignore và không
 > có trong repo**. Chỉ có `application-local.properties`, mà Spring Boot **chỉ đọc file này khi
-> bật profile `local`**. Clone mới chạy `mvnw spring-boot:run` sẽ lỗi vì thiếu datasource.
+> bật profile `local`**. Clone mới chạy `.\mvnw.cmd spring-boot:run` sẽ lỗi vì thiếu datasource.
 
 Chọn một trong hai cách:
 
