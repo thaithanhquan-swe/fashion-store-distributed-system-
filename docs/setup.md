@@ -707,9 +707,10 @@ Trạng thái phải là **Succeeded** hoặc đang chạy không lỗi.
 Kiểm tra trong SQL:
 
 ```sql
-USE distribution;
-SELECT publisher_db, publication, status, snapshot_ready
-FROM dbo.MSpublications;
+USE [Fashion_Central];
+SELECT DB_NAME() AS publisher_db, name AS publication, status, snapshot_ready
+FROM dbo.sysmergepublications
+ORDER BY name;
 ```
 
 ### 4.5. Tạo Linked Server tới 3 site
