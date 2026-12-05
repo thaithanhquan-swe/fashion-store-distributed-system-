@@ -6,14 +6,23 @@ import com.fashionstore.backend.dto.request.LoginRequest;
 import com.fashionstore.backend.dto.request.RefreshTokenRequest;
 import com.fashionstore.backend.dto.response.AccountResponse;
 import com.fashionstore.backend.dto.response.LoginResponse;
+import com.fashionstore.backend.dto.response.LoginSiteAccountsResponse;
 import com.fashionstore.backend.entity.Account;
+import com.fashionstore.backend.entity.Branch;
 import com.fashionstore.backend.entity.Employee;
+import com.fashionstore.backend.enums.Role;
 import com.fashionstore.backend.exception.AppException;
 import com.fashionstore.backend.exception.ErrorCode;
 import com.fashionstore.backend.repository.AccountRepository;
+import com.fashionstore.backend.repository.BranchRepository;
 import com.fashionstore.backend.repository.EmployeeRepository;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -30,6 +39,7 @@ public class AuthenticationService {
 
     private final AccountRepository accountRepository;
     private final EmployeeRepository employeeRepository;
+    private final BranchRepository branchRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtEncoder jwtEncoder;
     private final CustomJwtDecoder jwtDecoder;
@@ -39,6 +49,7 @@ public class AuthenticationService {
     public AuthenticationService(
             AccountRepository accountRepository,
             EmployeeRepository employeeRepository,
+            BranchRepository branchRepository,
             PasswordEncoder passwordEncoder,
             JwtEncoder jwtEncoder,
             CustomJwtDecoder jwtDecoder,
@@ -46,11 +57,60 @@ public class AuthenticationService {
             @Value("${jwt.refreshable-duration}") long refreshableDuration) {
         this.accountRepository = accountRepository;
         this.employeeRepository = employeeRepository;
+        this.branchRepository = branchRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtEncoder = jwtEncoder;
         this.jwtDecoder = jwtDecoder;
         this.validDuration = validDuration;
         this.refreshableDuration = refreshableDuration;
+    }
+
+    public List<LoginSiteAccountsResponse> getSiteAccounts() {
+        Map<String, Employee> employees = employeeRepository.findAll().stream()
+                .filter(emp -> Boolean.TRUE.equals(emp.getActive()))
+                .collect(Collectors.toMap(Employee::getEmployeeId, emp -> emp, (a, b) -> a));
+
+        Map<String, List<LoginSiteAccountsResponse.AccountOption>> byBranch = accountRepository.findAll().stream()
+                .filter(acc -> Boolean.TRUE.equals(acc.getActive()))
+                .filter(acc -> acc.getEmployeeId() != null && employees.containsKey(acc.getEmployeeId()))
+                .collect(Collectors.groupingBy(
+                        acc -> employees.get(acc.getEmployeeId()).getBranchId(),
+                        Collectors.mapping(acc -> {
+                            Employee emp = employees.get(acc.getEmployeeId());
+                            return new LoginSiteAccountsResponse.AccountOption(
+                                    acc.getUsername(),
+                                    emp.getFullName(),
+                                    acc.getRole().name().toLowerCase(Locale.ROOT));
+                        }, Collectors.toList())));
+
+        Comparator<LoginSiteAccountsResponse.AccountOption> optionOrder = Comparator
+                .comparingInt((LoginSiteAccountsResponse.AccountOption opt) -> roleRank(opt.role()))
+                .thenComparing(LoginSiteAccountsResponse.AccountOption::username);
+
+        List<Branch> branches = branchRepository.findAllByActiveOrderByBranchIdAsc(true);
+        List<LoginSiteAccountsResponse> result = new ArrayList<>();
+        for (Branch branch : branches) {
+            List<LoginSiteAccountsResponse.AccountOption> options = byBranch.get(branch.getBranchId());
+            if (options == null || options.isEmpty()) {
+                continue;
+            }
+            options.sort(optionOrder);
+            result.add(new LoginSiteAccountsResponse(
+                    branch.getBranchId(),
+                    branch.getBranchName() != null ? branch.getBranchName() : branch.getBranchId(),
+                    options));
+        }
+        return result;
+    }
+
+    private int roleRank(String role) {
+        if (Role.ADMIN.name().equalsIgnoreCase(role)) {
+            return 0;
+        }
+        if (Role.MANAGER.name().equalsIgnoreCase(role)) {
+            return 1;
+        }
+        return 2;
     }
 
     public LoginResponse login(LoginRequest request) {

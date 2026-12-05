@@ -31,6 +31,11 @@ public class SecurityConfig {
         // Phân quyền truy cập các API.
         httpSecurity.authorizeHttpRequests(request -> request
                 .requestMatchers(
+                        HttpMethod.GET,
+                        "/auth/site-accounts",
+                        "/api/auth/site-accounts")
+                .permitAll()
+                .requestMatchers(
                         HttpMethod.POST,
                         "/auth/login",
                         "/auth/refresh_token",
