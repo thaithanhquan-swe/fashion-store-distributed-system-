@@ -514,9 +514,9 @@ GO
 -- -------------------------------------------------
 -- Quận 1 invoices
 INSERT INTO [dbo].[HoaDon] ([MaHoaDon], [MaChiNhanh], [MaKhachHang], [MaNhanVien], [NgayLap], [TongTien], [PhuongThucTT], [TrangThai]) VALUES
-('Q1-HD000001', 'CN1', 'Q1-KH001', 'NV00000001', DATEADD(day, -6, GETDATE()), 398000, N'Tiền mặt', N'DA_THANH_TOAN'),
-('Q1-HD000002', 'CN1', 'Q1-KH002', 'NV00000001', DATEADD(day, -5, GETDATE()), 499000, N'Chuyển khoản', N'DA_THANH_TOAN'),
-('Q1-HD000003', 'CN1', 'Q1-KH003', 'NV00000002', DATEADD(day, -3, GETDATE()), 748000, N'Tiền mặt', N'DA_THANH_TOAN');
+('Q1-HD000001', 'CN1', 'Q1-KH001', 'NV00000001', DATEADD(day, -6, GETDATE()), 398000, 'TIEN_MAT', N'DA_THANH_TOAN'),
+('Q1-HD000002', 'CN1', 'Q1-KH002', 'NV00000001', DATEADD(day, -5, GETDATE()), 499000, 'CHUYEN_KHOAN', N'DA_THANH_TOAN'),
+('Q1-HD000003', 'CN1', 'Q1-KH003', 'NV00000002', DATEADD(day, -3, GETDATE()), 748000, 'TIEN_MAT', N'DA_THANH_TOAN');
 
 INSERT INTO [dbo].[ChiTietHoaDon] ([MaHoaDon], [MaSanPham], [SoLuong], [DonGia], [GiamGia], [ThanhTien]) VALUES
 ('Q1-HD000001', 'SP001', 2, 199000, 0, 398000),
@@ -526,25 +526,25 @@ INSERT INTO [dbo].[ChiTietHoaDon] ([MaHoaDon], [MaSanPham], [SoLuong], [DonGia],
 
 -- Quận 7 invoices
 INSERT INTO [dbo].[HoaDon] ([MaHoaDon], [MaChiNhanh], [MaKhachHang], [MaNhanVien], [NgayLap], [TongTien], [PhuongThucTT], [TrangThai]) VALUES
-('Q7-HD000001', 'CN2', 'Q7-KH001', 'NV00000004', DATEADD(day, -6, GETDATE()), 299000, N'Tiền mặt', N'DA_THANH_TOAN'),
-('Q7-HD000002', 'CN2', 'Q7-KH002', 'NV00000005', DATEADD(day, -4, GETDATE()), 838000, N'Chuyển khoản', N'DA_THANH_TOAN');
+('Q7-HD000001', 'CN2', 'Q7-KH001', 'NV00000004', DATEADD(day, -6, GETDATE()), 299000, 'TIEN_MAT', N'DA_THANH_TOAN'),
+('Q7-HD000002', 'CN2', 'Q7-KH002', 'NV00000005', DATEADD(day, -4, GETDATE()), 838000, 'CHUYEN_KHOAN', N'DA_THANH_TOAN');
 
 INSERT INTO [dbo].[ChiTietHoaDon] ([MaHoaDon], [MaSanPham], [SoLuong], [DonGia], [GiamGia], [ThanhTien]) VALUES
 ('Q7-HD000001', 'SP006', 1, 299000, 0, 299000),
 ('Q7-HD000002', 'SP007', 1, 319000, 0, 319000),
 ('Q7-HD000002', 'SP008', 1, 449000, 0, 449000),
-('Q7-HD000002', 'SP009', 1, 279000, -27900, 251100); -- with discount
+('Q7-HD000002', 'SP009', 1, 279000, 27900, 251100); -- with discount
 
 -- Thủ Đức invoices
 INSERT INTO [dbo].[HoaDon] ([MaHoaDon], [MaChiNhanh], [MaKhachHang], [MaNhanVien], [NgayLap], [TongTien], [PhuongThucTT], [TrangThai]) VALUES
-('TD-HD000001', 'CN3', 'TD-KH001', 'NV00000007', DATEADD(day, -5, GETDATE()), 529000, N'Tiền mặt', N'DA_THANH_TOAN'),
-('TD-HD000002', 'CN3', 'TD-KH003', 'NV00000008', DATEADD(day, -2, GETDATE()), 1288000, N'Thẻ', N'DA_THANH_TOAN');
+('TD-HD000001', 'CN3', 'TD-KH001', 'NV00000007', DATEADD(day, -5, GETDATE()), 529000, 'TIEN_MAT', N'DA_THANH_TOAN'),
+('TD-HD000002', 'CN3', 'TD-KH003', 'NV00000008', DATEADD(day, -2, GETDATE()), 1288000, 'THE', N'DA_THANH_TOAN');
 
 INSERT INTO [dbo].[ChiTietHoaDon] ([MaHoaDon], [MaSanPham], [SoLuong], [DonGia], [GiamGia], [ThanhTien]) VALUES
 ('TD-HD000001', 'SP010', 1, 529000, 0, 529000),
 ('TD-HD000002', 'SP011', 2, 389000, 0, 778000),
 ('TD-HD000002', 'SP012', 1, 389000, 0, 389000),
-('TD-HD000002', 'SP013', 1, 259000, -138000, 121000); -- bundle discount
+('TD-HD000002', 'SP013', 1, 259000, 138000, 121000); -- bundle discount
 GO
 
 -- -------------------------------------------------
