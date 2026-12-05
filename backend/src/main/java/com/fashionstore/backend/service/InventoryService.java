@@ -45,7 +45,11 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public PageResponse<InventoryResponse> getCurrentBranch(String username, Pageable pageable) {
-        Branch branch = currentBranch(findAccount(username));
+        Account account = findAccount(username);
+        if (account.getRole() == Role.ADMIN && isCentralEmployee(account)) {
+            return PageResponse.of(inventoryRepository.findAll(pageable).map(inventoryMapper::toResponse));
+        }
+        Branch branch = currentBranch(account);
         return listBranch(branch.getBranchId(), pageable);
     }
 
@@ -62,18 +66,25 @@ public class InventoryService {
     public PageResponse<InventoryResponse> getBranch(String username, String branchId, Pageable pageable) {
         String trimmed = validateBranchId(branchId);
         Account account = findAccount(username);
-        Branch ownBranch = currentBranch(account);
         Branch targetBranch = findBranch(trimmed);
-        if (!ownBranch.getBranchId().equalsIgnoreCase(targetBranch.getBranchId())
-                && account.getRole() != Role.ADMIN && account.getRole() != Role.MANAGER) {
-            throw new AppException(ErrorCode.ACCESS_DENIED);
+        if (account.getRole() != Role.ADMIN) {
+            Branch ownBranch = currentBranch(account);
+            if (!ownBranch.getBranchId().equalsIgnoreCase(targetBranch.getBranchId())
+                    && account.getRole() != Role.MANAGER) {
+                throw new AppException(ErrorCode.ACCESS_DENIED);
+            }
         }
         return listBranch(targetBranch.getBranchId(), pageable);
     }
 
     @Transactional(readOnly = true)
     public PageResponse<InventoryResponse> getLowStock(String username, Pageable pageable) {
-        Branch branch = currentBranch(findAccount(username));
+        Account account = findAccount(username);
+        if (account.getRole() == Role.ADMIN && isCentralEmployee(account)) {
+            return PageResponse.of(inventoryRepository.findAllLowStock(pageable)
+                    .map(inventoryMapper::toResponse));
+        }
+        Branch branch = currentBranch(account);
         return PageResponse.of(inventoryRepository.findLowStock(branch.getBranchId(), pageable)
                 .map(inventoryMapper::toResponse));
     }
@@ -119,6 +130,13 @@ public class InventoryService {
         return accountRepository.findByUsername(username)
                 .filter(account -> Boolean.TRUE.equals(account.getActive()))
                 .orElseThrow(() -> new AppException(ErrorCode.INVALID_CREDENTIALS));
+    }
+
+    private boolean isCentralEmployee(Account account) {
+        return employeeRepository.findById(account.getEmployeeId())
+                .map(Employee::getBranchId)
+                .map(id -> "CN0".equalsIgnoreCase(id.trim()))
+                .orElse(false);
     }
 
     private Branch currentBranch(Account account) {
