@@ -77,12 +77,6 @@ export default function EmployeeSalesPage() {
       render: (row) => <span className="tabular-nums">{row.orders}</span>,
     },
     {
-      key: 'items',
-      header: 'Số sản phẩm',
-      align: 'right',
-      render: (row) => <span className="tabular-nums text-ink/60">{row.items}</span>,
-    },
-    {
       key: 'revenue',
       header: 'Doanh thu',
       align: 'right',

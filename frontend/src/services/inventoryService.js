@@ -1,4 +1,4 @@
-import { BRANCHES, getBranch } from '../config/branches'
+import { fetchStoreBranches, getBranch } from '../config/branches'
 import { STOCK_STATUS } from '../utils/format'
 import { client, getAllPages } from '../api'
 import { getProducts } from './productService'
@@ -49,11 +49,11 @@ async function loadBranchRows(branchId) {
 async function loadAllRows() {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache.promise
   const promise = (async () => {
-    const products = await getProducts()
+    const [products, branches] = await Promise.all([getProducts(), fetchStoreBranches()])
     const productMap = new Map(products.map((p) => [p.productId, p]))
 
     const settled = await Promise.allSettled(
-      BRANCHES.map((b) => getAllPages(`/api/inventory/branches/${b.id}`))
+      branches.map((b) => getAllPages(`/api/inventory/branches/${b.id}`))
     )
     const perBranch = settled
       .filter((res) => res.status === 'fulfilled')

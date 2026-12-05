@@ -68,13 +68,13 @@ public class StatisticsService {
         List<Invoice> previousInvoices;
 
         if (effectiveBranchId != null) {
-            currentInvoices = invoiceRepository
-                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to);
-            previousInvoices = invoiceRepository
-                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.prevFrom, window.prevTo);
+            currentInvoices = activeInvoices(invoiceRepository
+                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to));
+            previousInvoices = activeInvoices(invoiceRepository
+                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.prevFrom, window.prevTo));
         } else {
-            currentInvoices = invoiceRepository.findAllByCreatedAtBetween(window.from, window.to);
-            previousInvoices = invoiceRepository.findAllByCreatedAtBetween(window.prevFrom, window.prevTo);
+            currentInvoices = activeInvoices(invoiceRepository.findAllByCreatedAtBetween(window.from, window.to));
+            previousInvoices = activeInvoices(invoiceRepository.findAllByCreatedAtBetween(window.prevFrom, window.prevTo));
         }
 
         RevenueSummaryDto summary = computeRevenueSummary(currentInvoices, previousInvoices, window.days);
@@ -96,7 +96,7 @@ public class StatisticsService {
     public List<BranchRevenueDto> getBranchRevenueStatistics(
             Integer daysParam, LocalDate fromDate, LocalDate toDate) {
         TimeWindow window = resolveTimeWindow(daysParam, fromDate, toDate);
-        List<Invoice> invoices = invoiceRepository.findAllByCreatedAtBetween(window.from, window.to);
+        List<Invoice> invoices = activeInvoices(invoiceRepository.findAllByCreatedAtBetween(window.from, window.to));
         Map<String, String> branchNames = loadBranchNameMap();
 
         BigDecimal totalRevenue = invoices.stream()
@@ -160,10 +160,10 @@ public class StatisticsService {
 
         List<Invoice> invoices;
         if (effectiveBranchId != null) {
-            invoices = invoiceRepository
-                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to);
+            invoices = activeInvoices(invoiceRepository
+                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to));
         } else {
-            invoices = invoiceRepository.findAllByCreatedAtBetween(window.from, window.to);
+            invoices = activeInvoices(invoiceRepository.findAllByCreatedAtBetween(window.from, window.to));
         }
 
         Set<String> invoiceIds = invoices.stream()
@@ -227,10 +227,10 @@ public class StatisticsService {
 
         List<Invoice> invoices;
         if (effectiveBranchId != null) {
-            invoices = invoiceRepository
-                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to);
+            invoices = activeInvoices(invoiceRepository
+                    .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to));
         } else {
-            invoices = invoiceRepository.findAllByCreatedAtBetween(window.from, window.to);
+            invoices = activeInvoices(invoiceRepository.findAllByCreatedAtBetween(window.from, window.to));
         }
 
         Map<String, List<Invoice>> byEmployee = invoices.stream()
@@ -345,8 +345,15 @@ public class StatisticsService {
         return Math.min(limit, maxValue);
     }
 
+    private List<Invoice> activeInvoices(List<Invoice> invoices) {
+        return invoices.stream()
+                .filter(inv -> !"DA_HUY".equalsIgnoreCase(inv.getStatus()))
+                .toList();
+    }
+
     private Map<String, String> loadBranchNameMap() {
         return branchRepository.findAll().stream()
+                .filter(b -> !"CN0".equalsIgnoreCase(b.getBranchId()))
                 .collect(Collectors.toMap(
                         Branch::getBranchId,
                         b -> b.getBranchName() != null ? b.getBranchName() : b.getBranchId(),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, GitCompareArrows, Store, TrendingUp, Wallet } from 'lucide-react'
 import { Card, DataTable, Select, Spinner, StatCard } from '../../components/ui'
-import { BRANCHES } from '../../config/branches'
+import { BRANCHES, getBranch } from '../../config/branches'
 import { formatDate, formatMoney } from '../../utils/format'
 import * as statisticsService from '../../services/statisticsService'
 
@@ -101,7 +101,10 @@ export default function RevenueComparisonPage() {
         render: (row) => <span className="font-medium text-ink">{formatDate(row.date)}</span>,
       },
     ]
-    for (const branch of BRANCHES) {
+    const cols = branches.length > 0
+      ? branches.map((b) => ({ id: b.branchId, short: getBranch(b.branchId)?.short ?? b.branchName }))
+      : BRANCHES
+    for (const branch of cols) {
       columns.push({
         key: branch.id,
         header: branch.short,
@@ -116,7 +119,7 @@ export default function RevenueComparisonPage() {
       render: (row) => <span className="font-semibold tabular-nums">{formatMoney(row.total)}</span>,
     })
     return columns
-  }, [])
+  }, [branches])
 
   return (
     <div>
@@ -152,7 +155,7 @@ export default function RevenueComparisonPage() {
               icon={Wallet}
               label="Tổng doanh thu chuỗi"
               value={formatMoney(totalRevenue)}
-              hint={`${branches.length} chi nhánh đang hoạt động`}
+              hint={`${branches.length} chi nhánh trong chuỗi`}
               tone="accent"
             />
             <StatCard

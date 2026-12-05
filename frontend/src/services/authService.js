@@ -1,6 +1,10 @@
 import { authApi } from '../api/authApi'
 import { clearTokens, setTokens } from '../api/client'
 
+export async function getLoginSiteAccounts() {
+  return authApi.getSiteAccounts()
+}
+
 // Dịch vụ xác thực tài khoản tích hợp API backend.
 export async function login(username, password) {
   const res = await authApi.login({

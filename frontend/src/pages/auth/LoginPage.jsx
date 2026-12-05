@@ -1,17 +1,12 @@
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { Eye, EyeOff, LogIn, ShieldAlert, Shirt } from 'lucide-react'
+import { ChevronDown, Eye, EyeOff, LogIn, ShieldAlert, Shirt } from 'lucide-react'
 import { Button, Field, Input } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
+import { useAsyncData } from '../../hooks/useAsyncData'
 import { BRANCHES } from '../../config/branches'
 import { HOME, ROLE_LABEL } from '../../config/nav'
-
-// Tài khoản có sẵn từ backend khi chạy local (mật khẩu chung 123456)
-const DEMO = [
-  { username: 'staff', role: 'staff', hint: 'Chi nhánh' },
-  { username: 'manager', role: 'manager', hint: 'Chi nhánh' },
-  { username: 'admin', role: 'admin', hint: 'Toàn chuỗi' },
-]
+import { getLoginSiteAccounts } from '../../services/authService'
 
 export default function LoginPage() {
   const { user, login } = useAuth()
@@ -19,8 +14,14 @@ export default function LoginPage() {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPw, setShowPw] = useState(false)
+  const [openSites, setOpenSites] = useState({})
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const { data: siteAccounts, loading: loadingSites } = useAsyncData(getLoginSiteAccounts, [])
+
+  const toggleSite = (branchId) =>
+    setOpenSites((prev) => ({ ...prev, [branchId]: !prev[branchId] }))
 
   if (user) return <Navigate to={HOME[user.role]} replace />
 
@@ -125,25 +126,56 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <div className="mt-8 border-t border-ink/10 pt-5">
-            <p className="text-xs font-bold uppercase tracking-wide text-ink/50">Tài khoản có sẵn · mật khẩu 123456</p>
-            <div className="mt-3 grid gap-2">
-              {DEMO.map((d) => (
-                <button
-                  key={d.username}
-                  type="button"
-                  onClick={() => fillDemo(d)}
-                  className="flex cursor-pointer items-center justify-between rounded-lg border border-ink/10 bg-card px-3 py-2 text-left transition hover:border-accent"
-                >
-                  <span>
-                    <span className="block text-sm font-semibold text-ink">{ROLE_LABEL[d.role]}</span>
-                    <span className="block text-xs text-ink/50">{d.username}</span>
-                  </span>
-                  <span className="text-xs font-semibold text-accent">{d.hint}</span>
-                </button>
-              ))}
+          {!loadingSites && (siteAccounts?.length ?? 0) > 0 && (
+            <div className="mt-8 border-t border-ink/10 pt-5">
+              <p className="text-xs font-bold uppercase tracking-wide text-ink/50">Tài khoản theo site · MK: 123456</p>
+              <div className="mt-3 space-y-2">
+                {siteAccounts.map((site) => {
+                  const isOpen = !!openSites[site.branchId]
+                  return (
+                    <div key={site.branchId} className="overflow-hidden rounded-lg border border-ink/10 bg-card">
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        onClick={() => toggleSite(site.branchId)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left transition hover:bg-ink/5"
+                      >
+                        <span className="text-sm font-semibold text-ink">
+                          {site.branchName} ({site.branchId})
+                        </span>
+                        <span className="flex items-center gap-2 text-xs text-ink/50">
+                          <span>{site.accounts.length} tài khoản</span>
+                          <ChevronDown
+                            size={16}
+                            className={`transition-transform duration-200 ${isOpen ? 'rotate-180 text-accent' : ''}`}
+                          />
+                        </span>
+                      </button>
+
+                      {isOpen && (
+                        <div className="grid gap-1.5 border-t border-ink/10 bg-bg/50 p-2">
+                          {site.accounts.map((d) => (
+                            <button
+                              key={d.username}
+                              type="button"
+                              onClick={() => fillDemo(d)}
+                              className="flex cursor-pointer items-center justify-between rounded-md border border-ink/10 bg-card px-3 py-2 text-left transition hover:border-accent"
+                            >
+                              <span>
+                                <span className="block text-sm font-semibold text-ink">{d.fullName}</span>
+                                <span className="block text-xs text-ink/50">{d.username}</span>
+                              </span>
+                              <span className="text-xs font-semibold text-accent">{ROLE_LABEL[d.role]}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </main>
     </div>

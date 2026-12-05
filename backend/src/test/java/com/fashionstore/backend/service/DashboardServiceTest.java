@@ -99,7 +99,8 @@ class DashboardServiceTest {
 
     @Test
     void getAdminDashboard_success() {
-        when(branchRepository.findAll()).thenReturn(List.of(branchQ1, branchQ7));
+        Branch branchCentral = Branch.builder().branchId("CN0").branchName("Trụ sở chính").active(true).build();
+        when(branchRepository.findAll()).thenReturn(List.of(branchCentral, branchQ1, branchQ7));
         when(productRepository.findAll()).thenReturn(List.of(product1, product2));
         when(employeeRepository.findAll()).thenReturn(List.of(employee1, employee2));
 
@@ -111,9 +112,13 @@ class DashboardServiceTest {
                 .invoiceId("HD002").branchId("CN2").customerId("KH002").employeeId("NV002")
                 .createdAt(LocalDateTime.now())
                 .totalAmount(BigDecimal.valueOf(600000)).status("COMPLETED").build();
+        Invoice invCancelled = Invoice.builder()
+                .invoiceId("HD003").branchId("CN1").customerId("KH001").employeeId("NV001")
+                .createdAt(LocalDateTime.now())
+                .totalAmount(BigDecimal.valueOf(999000)).status("DA_HUY").build();
 
         when(invoiceRepository.findAllByCreatedAtBetween(any(), any()))
-                .thenReturn(List.of(inv1, inv2)) // current
+                .thenReturn(List.of(inv1, inv2, invCancelled)) // current
                 .thenReturn(Collections.emptyList()); // previous
 
         Inventory item1 = Inventory.builder()

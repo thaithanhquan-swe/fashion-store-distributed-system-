@@ -6,7 +6,9 @@ import com.fashionstore.backend.dto.request.LoginRequest;
 import com.fashionstore.backend.dto.request.RefreshTokenRequest;
 import com.fashionstore.backend.dto.response.AccountResponse;
 import com.fashionstore.backend.dto.response.LoginResponse;
+import com.fashionstore.backend.dto.response.LoginSiteAccountsResponse;
 import com.fashionstore.backend.service.AuthenticationService;
+import java.util.List;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -31,6 +33,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthenticationController {
 
     AuthenticationService authenticationService;
+
+    @GetMapping("/site-accounts")
+    @Operation(summary = "Lấy danh sách tài khoản theo chi nhánh có sẵn trên node hiện tại để đăng nhập")
+    public ResponseEntity<ApiResponse<List<LoginSiteAccountsResponse>>> getSiteAccounts() {
+        List<LoginSiteAccountsResponse> result = authenticationService.getSiteAccounts();
+        return ResponseEntity.ok(ApiResponse.<List<LoginSiteAccountsResponse>>builder()
+                .message("Lấy danh sách tài khoản theo site thành công")
+                .result(result)
+                .build());
+    }
 
     @GetMapping("/me")
     @SecurityRequirement(name = "bearerAuth")

@@ -4,5 +4,6 @@ public record SiteSummaryResponse(
         String status,
         int offline,
         int degraded,
-        int pending) {
+        int pending,
+        boolean centralNode) {
 }

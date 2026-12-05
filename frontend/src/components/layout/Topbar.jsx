@@ -7,11 +7,42 @@ import { getSiteSummary } from '../../services/siteService'
 import { getBranch } from '../../config/branches'
 import { ROLE_LABEL } from '../../config/nav'
 
-// Nhãn trạng thái đồng bộ theo tình trạng các site
-const SYNC_BADGE = {
-  ONLINE: { cls: 'bg-ok/15 text-ok', icon: RefreshCw, text: 'Đã đồng bộ Central' },
-  DEGRADED: { cls: 'bg-warn/15 text-warn', icon: CircleAlert, text: 'Đồng bộ chậm' },
-  OFFLINE: { cls: 'bg-bad/15 text-bad', icon: WifiOff, text: 'Mất kết nối Central' },
+// Nhãn trạng thái đồng bộ dựa trên máy chủ đang chạy (Central hay Site)
+const badgeFor = (sync, isCentralHost, branch) => {
+  const status = sync?.status ?? 'ONLINE'
+  if (isCentralHost) {
+    if (status === 'OFFLINE') {
+      return {
+        cls: 'bg-bad/15 text-bad',
+        icon: WifiOff,
+        text: branch
+          ? `Mất kết nối ${branch.short}`
+          : sync?.offline
+            ? `Mất kết nối ${sync.offline} site`
+            : 'Có site mất kết nối',
+      }
+    }
+    if (status === 'DEGRADED') {
+      return {
+        cls: 'bg-warn/15 text-warn',
+        icon: CircleAlert,
+        text: branch
+          ? `Kết nối ${branch.short} chậm`
+          : sync?.degraded
+            ? `${sync.degraded} site kết nối chậm`
+            : 'Kết nối site chậm',
+      }
+    }
+    return {
+      cls: 'bg-ok/15 text-ok',
+      icon: RefreshCw,
+      text: branch ? `Đã kết nối ${branch.short}` : 'Tất cả site hoạt động',
+    }
+  }
+
+  if (status === 'OFFLINE') return { cls: 'bg-bad/15 text-bad', icon: WifiOff, text: 'Mất kết nối Central' }
+  if (status === 'DEGRADED') return { cls: 'bg-warn/15 text-warn', icon: CircleAlert, text: 'Đồng bộ chậm' }
+  return { cls: 'bg-ok/15 text-ok', icon: RefreshCw, text: 'Đã đồng bộ Central' }
 }
 
 // Thanh trên cùng: chi nhánh đang làm việc, trạng thái đồng bộ Central, tài khoản.
@@ -27,7 +58,8 @@ export default function Topbar({ onMenu }) {
     const t = setInterval(reload, 15000)
     return () => clearInterval(t)
   }, [reload])
-  const badge = SYNC_BADGE[sync?.status ?? 'ONLINE']
+  const isCentralHost = sync?.centralNode ?? !user.branchId
+  const badge = badgeFor(sync, isCentralHost, branch)
   const BadgeIcon = badge.icon
 
   const handleLogout = () => {
@@ -47,12 +79,22 @@ export default function Topbar({ onMenu }) {
       </div>
 
       <div className="ml-auto flex items-center gap-3">
-        <span
-          title={sync?.pending ? `${sync.pending} thay đổi đang chờ đồng bộ` : 'Không có thay đổi chờ đồng bộ'}
-          className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold sm:inline-flex ${badge.cls}`}
-        >
-          <BadgeIcon size={12} /> {badge.text}
-        </span>
+        {user.role === 'admin' ? (
+          <Link
+            to="/admin/sites"
+            title={sync?.pending ? `${sync.pending} thay đổi đang chờ đồng bộ` : 'Xem trạng thái kết nối các site'}
+            className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition hover:opacity-85 sm:inline-flex ${badge.cls}`}
+          >
+            <BadgeIcon size={12} /> {badge.text}
+          </Link>
+        ) : (
+          <span
+            title={sync?.pending ? `${sync.pending} thay đổi đang chờ đồng bộ` : 'Không có thay đổi chờ đồng bộ'}
+            className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold sm:inline-flex ${badge.cls}`}
+          >
+            <BadgeIcon size={12} /> {badge.text}
+          </span>
+        )}
 
         <Link to="/profile" className="flex items-center gap-2.5 rounded-lg px-2 py-1 hover:bg-ink/5">
           <span className="grid size-9 place-items-center rounded-full bg-accent text-sm font-bold text-white">{initial}</span>

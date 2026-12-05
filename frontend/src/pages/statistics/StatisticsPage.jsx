@@ -93,10 +93,9 @@ export default function StatisticsPage() {
       render: (row) => <span className="tabular-nums">{row.quantity}</span>,
     },
     {
-      key: 'invoices',
-      header: 'Số hóa đơn',
-      align: 'right',
-      render: (row) => <span className="tabular-nums text-ink/70">{row.invoices}</span>,
+      key: 'category',
+      header: 'Phân loại',
+      render: (row) => <span className="text-ink/70">{row.category || '—'}</span>,
     },
     {
       key: 'revenue',
