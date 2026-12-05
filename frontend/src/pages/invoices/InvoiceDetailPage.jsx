@@ -82,7 +82,7 @@ export default function InvoiceDetailPage() {
     { key: 'productName', header: 'Sản phẩm', render: (l) => <span className="whitespace-nowrap font-semibold">{l.productName}</span> },
     { key: 'quantity', header: 'SL', align: 'right' },
     { key: 'unitPrice', header: 'Đơn giá', align: 'right', render: (l) => <span className="whitespace-nowrap tabular-nums">{formatMoney(l.unitPrice)}</span> },
-    { key: 'discount', header: 'Giảm', align: 'right', render: (l) => <span className="whitespace-nowrap tabular-nums">{l.discount ? `-${formatMoney(l.discount)}` : '—'}</span> },
+    { key: 'discount', header: 'Giảm', align: 'right', render: (l) => <span className="whitespace-nowrap tabular-nums">{l.discount ? `-${formatMoney(Math.abs(l.discount))}` : '—'}</span> },
     { key: 'lineTotal', header: 'Thành tiền', align: 'right', render: (l) => <span className="whitespace-nowrap font-semibold tabular-nums">{formatMoney(l.lineTotal)}</span> },
   ]
 
@@ -127,7 +127,7 @@ export default function InvoiceDetailPage() {
                 <span className="whitespace-nowrap tabular-nums">{formatMoney(inv.subtotal)}</span>
               </Row>
               <Row label="Giảm giá">
-                <span className="whitespace-nowrap tabular-nums">{inv.discountTotal ? `-${formatMoney(inv.discountTotal)}` : '—'}</span>
+                <span className="whitespace-nowrap tabular-nums">{inv.discountTotal ? `-${formatMoney(Math.abs(inv.discountTotal))}` : '—'}</span>
               </Row>
               <Row label="Tổng cộng">
                 <span className="whitespace-nowrap text-base font-bold tabular-nums">{formatMoney(inv.totalAmount)}</span>
