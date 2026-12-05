@@ -1,6 +1,9 @@
 import { client } from './client'
 
 export const authApi = {
+  getSiteAccounts: () =>
+    client.get('/api/auth/site-accounts'),
+
   login: ({ username, password }) =>
     client.post('/api/auth/login', { username, password }),
 

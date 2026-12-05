@@ -23,6 +23,9 @@ public interface InventoryRepository extends JpaRepository<Inventory, InventoryI
     @Query("select i from Inventory i where i.branchId = :branchId and i.quantity <= i.minimumStock")
     Page<Inventory> findLowStock(@Param("branchId") String branchId, Pageable pageable);
 
+    @Query("select i from Inventory i where i.quantity <= i.minimumStock")
+    Page<Inventory> findAllLowStock(Pageable pageable);
+
     // SERIALIZABLE at the caller also protects the key range when the row does not exist yet.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select i from Inventory i where i.branchId = :branchId and i.productId = :productId")

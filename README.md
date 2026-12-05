@@ -5,12 +5,18 @@
 ## Bộ khung trong repository
 
 Đã tạo cấu trúc `database/`, `backend/`, `frontend/` và `docs/` theo mục 12.
-Các file SQL hiện cung cấp kiểm tra chỉ đọc và truy vấn mẫu; chưa tạo schema,
-stored procedure bán hàng hoặc cấu hình replication. Backend đã có bộ khung
-Spring Boot REST API; frontend hiện mới có tài liệu phân chia trách nhiệm.
 
+- **Database:** Đầy đủ 8 script SQL cho cả Central (Fashion_Central) và 3 site (Fashion_Store). Đã cấu hình Linked Server, Merge Replication (Mô hình B1 chốt), trigger kiểm soát chi nhánh/chỉ đọc, Stored Procedures phân tán và Seed data 100 sản phẩm.
+- **Backend:** Spring Boot REST API — 13 controller, 55 endpoint, 73 test pass.
+- **Frontend:** React + Vite — 30 trang, 11/11 service gọi API thật (bao gồm trạng thái site).
+- **Phân tán:** Đã hoàn thiện 100% các script phân tán (Mô hình B1 Merge Replication, Linked Server 4 chiều, SP phân tán, Seed data).
+
+Tài liệu:
+
+- [Trạng thái & kế hoạch](docs/PROJECT_STATUS.md) — **nguồn sự thật duy nhất**
 - [Thiết kế kiến trúc](docs/architecture.md)
-- [Hướng dẫn sử dụng và kiểm tra](docs/setup.md)
+- [Hướng dẫn triển khai 4 máy](docs/setup.md)
+- [Đối chiếu mẫu giảng viên](docs/gap-analysis.md)
 - [Thiết kế backend](backend/README.md)
 - [Thiết kế frontend](frontend/README.md)
 
@@ -76,9 +82,9 @@ Cập nhật tồn kho
 
       STORE A Q1      STORE B Q7     STORE C THỦ ĐỨC
 
-      Fashion_Q1      Fashion_Q7     Fashion_ThuDuc
+     Fashion_Store   Fashion_Store   Fashion_Store
 
-         CN01            CN02              CN03
+          CN1             CN2             CN3
 ```
 
 Mô hình kết nối:
@@ -101,10 +107,10 @@ Central đóng vai trò trung tâm kết nối.
 
 | Máy   | Vai trò           | Database          | Mã chi nhánh |
 | ----- | ----------------- | ----------------- | ------------ |
-| Máy 1 | Central Server    | `Fashion_Central` | -            |
-| Máy 2 | Store A – Quận 1  | `Fashion_Q1`      | `CN01`       |
-| Máy 3 | Store B – Quận 7  | `Fashion_Q7`      | `CN02`       |
-| Máy 4 | Store C – Thủ Đức | `Fashion_ThuDuc`  | `CN03`       |
+| Máy 1 | Central Server    | Fashion_Central | CN0        |
+| Máy 2 | Store A – Quận 1  | Fashion_Store   | CN1        |
+| Máy 3 | Store B – Quận 7  | Fashion_Store   | CN2        |
+| Máy 4 | Store C – Thủ Đức | Fashion_Store   | CN3        |
 
 ---
 
@@ -526,11 +532,15 @@ fashion-store-distributed-system/
 ├── README.md
 │
 ├── database/
-│   ├── central.sql
-│   ├── q1.sql
-│   ├── q7.sql
-│   ├── thuduc.sql
-│   └── common.sql
+│   ├── common.sql
+│   ├── Fashion_Central.sql
+│   ├── linked-servers.sql
+│   ├── central-procs.sql
+│   ├── replication.sql
+│   ├── seed.sql
+│   └── sites/
+│       ├── Fashion_Store.sql
+│       └── site-procs.sql
 │
 ├── backend/
 ├── frontend/
@@ -541,89 +551,49 @@ fashion-store-distributed-system/
 
 # 13. Ý nghĩa các file SQL
 
-## `database/central.sql`
+> Cập nhật 2026-11-01: 3 file cũ `Fashion_Q1.sql` / `Fashion_Q7.sql` / `Fashion_TD.sql`
+> (dump UTF-16 từ SSMS, tên DB riêng lẻ) **đã bị xóa**. Theo quy tắc trong suốt, cả 3 site
+> dùng chung `database/sites/Fashion_Store.sql`. Xem `docs/setup.md` mục 3.1 để biết thứ tự chạy.
 
-Chạy trên **Máy 1 – Central**.
+## `database/Fashion_Central.sql`
 
-Chứa:
+Chạy trên **Máy 1 – Central**. Tạo:
 
 ```text
-- Cấu hình Fashion_Central
-- Linked Server tới Q1
-- Linked Server tới Q7
-- Linked Server tới Thủ Đức
-- Các truy vấn tổng hợp
+- Database Fashion_Central
+- 8 bảng: ChiNhanh, ChiTietHoaDon, HoaDon, KhachHang,
+          NhanVien, SanPham, TaiKhoan, TonKho
+- CREATE USER distributed_user (db_datareader, db_datawriter)
+- sp_DongBoSanPham (ví dụ, còn lỗi tên linked server + chỉ đồng bộ TenSanPham)
+```
+
+**Chưa có:** linked server tới 3 site, truy vấn tổng hợp, publication.
+
+---
+
+## `database/sites/Fashion_Store.sql`
+
+Chạy trên **cả 3 máy site** (Q1 / Q7 / Thủ Đức). Mở đúng một khối `:setvar SiteBranch`
+(`CN1` / `CN2` / `CN3`) rồi chạy. Tạo:
+
+```text
+- Database Fashion_Store (giống nhau trên cả 3 site)
+- 8 bảng giống Central
+- 1 dòng ChiNhanh tương ứng chi nhánh của máy
+- CREATE USER distributed_user
 ```
 
 ---
 
-## `database/q1.sql`
-
-Chạy trên:
+## Các file còn lại
 
 ```text
-Máy 2 – Store A Quận 1
-```
-
-Chứa:
-
-```text
-- Cấu hình Fashion_Q1
-- Dữ liệu CN01
-- Cấu hình kết nối tới CENTRAL
-- Các thiết lập riêng của Q1
-```
-
----
-
-## `database/q7.sql`
-
-Chạy trên:
-
-```text
-Máy 3 – Store B Quận 7
-```
-
-Chứa:
-
-```text
-- Cấu hình Fashion_Q7
-- Dữ liệu CN02
-- Cấu hình kết nối tới CENTRAL
-- Các thiết lập riêng của Q7
-```
-
----
-
-## `database/thuduc.sql`
-
-Chạy trên:
-
-```text
-Máy 4 – Store C Thủ Đức
-```
-
-Chứa:
-
-```text
-- Cấu hình Fashion_ThuDuc
-- Dữ liệu CN03
-- Cấu hình kết nối tới CENTRAL
-- Các thiết lập riêng của Thủ Đức
-```
-
----
-
-## `database/common.sql`
-
-Chứa các phần dùng chung:
-
-```text
-- Stored Procedure bán hàng
-- Transaction
-- Cập nhật tồn kho
-- Đồng bộ khách hàng
-- Truy vấn báo cáo
+database/common.sql        Schema/SP dùng chung (được :r bởi Fashion_Central.sql và sites/Fashion_Store.sql)
+database/seed.sql          Dữ liệu mẫu theo kịch bản demo
+database/linked-servers.sql Script sp_addlinkedserver (Central + 3 site, cổng 14333)
+database/central-procs.sql Procedure phân tán tên 4 phần
+database/sites/site-procs.sql Procedure kéo/đẩy dữ liệu tại site
+database/replication.sql   Distributor + 3 Merge publications + push subscriptions
 ```
 
 ---
@@ -644,6 +614,17 @@ Xem tồn kho
 Quản lý khách hàng
 Bán hàng
 Xem hóa đơn
+Giám sát trạng thái site (linked server + Merge Replication)
+```
+
+API giám sát phân tán (trang `/admin/sites`):
+
+```text
+GET  /api/sites                  Danh sách Central + các site: online/offline/latency
+GET  /api/sites/summary          Tóm tắt cho Topbar (Admin/Manager/Staff, lọc theo branchId)
+GET  /api/sites/sync-log         Nhật ký các phiên Merge Agent gần đây
+POST /api/sites/{siteId}/ping    Kiểm tra linked server, trả độ trễ
+POST /api/sites/{siteId}/sync    Khởi động Merge Agent (Central) hoặc chạy SP đồng bộ (site)
 ```
 
 Backend không cần quá phức tạp vì trọng tâm của đồ án là **Cơ sở dữ liệu phân tán**.
@@ -726,23 +707,23 @@ Cả 4 máy phải tham gia cùng một mạng Radmin VPN.
 
 Ví dụ:
 
-| Máy   | Vai trò | Radmin IP      |
-| ----- | ------- | -------------- |
-| Máy 1 | Central | `<IP_CENTRAL>` |
-| Máy 2 | Q1      | `<IP_Q1>`      |
-| Máy 3 | Q7      | `<IP_Q7>`      |
-| Máy 4 | Thủ Đức | `<IP_THUDUC>`  |
+| Máy   | Vai trò | Radmin IP       |
+| ----- | ------- | --------------- |
+| Máy 1 | Central | `26.13.244.22`  |
+| Máy 2 | Q1      | `26.186.136.11` |
+| Máy 3 | Q7      | `26.10.141.36`  |
+| Máy 4 | Thủ Đức | `26.143.138.168` |
 
-Ví dụ:
+Ví dụ (Radmin VPN):
 
 ```text
-Central   → 26.xx.xx.10
-Q1        → 26.xx.xx.11
-Q7        → 26.xx.xx.12
-Thủ Đức   → 26.xx.xx.13
+Central   → 26.13.244.22
+Q1        → 26.186.136.11
+Q7        → 26.10.141.36
+Thủ Đức   → 26.143.138.168
 ```
 
-IP thực tế sẽ được cập nhật sau.
+Kết nối qua mạng dùng dạng `<IP>,14333` (named instance `FASHION`, cổng cố định 14333).
 
 ---
 
@@ -1042,13 +1023,9 @@ Kiểm tra database và dữ liệu.
 Chạy file SQL tương ứng:
 
 ```text
-Máy 1 → database/central.sql
+Máy 1 → database/Fashion_Central.sql
 
-Máy 2 → database/q1.sql
-
-Máy 3 → database/q7.sql
-
-Máy 4 → database/thuduc.sql
+Máy 2, 3, 4 → database/sites/Fashion_Store.sql  (mở đúng khối CN1 / CN2 / CN3)
 ```
 
 ## Bước 9
@@ -1059,7 +1036,7 @@ Chạy:
 database/common.sql
 ```
 
-nếu cần các Stored Procedure dùng chung.
+nếu cần các Stored Procedure dùng chung. **File này chưa tồn tại** — xem `docs/PROJECT_STATUS.md` P1-01.
 
 ## Bước 10
 
@@ -1081,18 +1058,30 @@ Test khi ngắt kết nối Central.
 
 # 30. Trạng thái database hiện tại
 
-Project đã có database và dữ liệu sơ bộ:
+Trong repo đã có bộ script đầy đủ cho 4 database:
 
 ```text
-Fashion_Central
-Fashion_Q1
-Fashion_Q7
-Fashion_ThuDuc
+Fashion_Central.sql        -> Fashion_Central  (+ distributed_user, trigger, view)
+sites/Fashion_Store.sql    -> Fashion_Store    (+ distributed_user, trigger) trên cả 3 site
+linked-servers.sql         -> SITE_Q1 / SITE_Q7 / SITE_THUDUC / CENTRAL
+central-procs.sql          -> procedure phân tán (tên 4 phần)
+sites/site-procs.sql       -> procedure kéo/đẩy dữ liệu tại site
+replication.sql            -> Distributor + 3 Merge publications + push subscriptions
+seed.sql                   -> dữ liệu mẫu
 ```
+
+> 3 file cũ `Fashion_Q1.sql` / `Fashion_Q7.sql` / `Fashion_TD.sql` đã bị xóa: chúng là dump
+> SSMS (UTF-16, đường dẫn cứng) và mâu thuẫn với quy tắc "3 site dùng chung `Fashion_Store`".
+
+**Dữ liệu mẫu:** `seed.sql` tạo 100 sản phẩm, 300 dòng tồn kho cho CN1/CN2/CN3, 15 khách
+hàng, 10 nhân viên, 7 hóa đơn. Chạy sau `Fashion_Central.sql`.
+
+**Đã có:** linked server, publication/subscription (`replication.sql`), trigger,
+`SyncQueue` (mục 8 của `docs/setup.md`), `seed.sql`.
 
 Do đó các thành viên **không tự ý tạo database mới hoặc thay đổi cấu trúc bảng**.
 
-Nếu cần thay đổi phải thống nhất với nhóm trước.
+Nếu cần thay đổi phải thống nhất với nhóm trước. Trạng thái chi tiết: `docs/PROJECT_STATUS.md`.
 
 ---
 
@@ -1109,6 +1098,12 @@ Foreign Key
 Mã chi nhánh
 Tên Linked Server
 ```
+
+> **Quy tắc trong suốt (transparency):** tên CSDL ở các Subscriber phải **giống nhau** và tên
+> Linked Server phải **thống nhất theo quy ước** (`SITE_Q1`, `SITE_Q7`, `SITE_THUDUC`, `CENTRAL`).
+> Nhờ đó một stored procedure viết một lần chạy được ở mọi site mà không phải sửa đường dẫn.
+> Hiện 3 site còn dùng 3 tên khác nhau (`Fashion_Q1`, `Fashion_Q7`, `Fashion_TD`) — xem
+> `docs/setup.md` mục 0.2 để chốt trước khi triển khai.
 
 Nếu cần sửa:
 

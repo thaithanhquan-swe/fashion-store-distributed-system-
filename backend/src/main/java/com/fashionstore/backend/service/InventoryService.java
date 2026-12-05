@@ -39,9 +39,17 @@ public class InventoryService {
     BranchRepository branchRepository;
     ProductRepository productRepository;
 
+    // Chỉ chấp nhận 3 mã chi nhánh chuẩn: CN1, CN2, CN3
+    private static final java.util.Set<String> VALID_BRANCH_CODES =
+            java.util.Set.of("CN1", "CN2", "CN3");
+
     @Transactional(readOnly = true)
     public PageResponse<InventoryResponse> getCurrentBranch(String username, Pageable pageable) {
-        Branch branch = currentBranch(findAccount(username));
+        Account account = findAccount(username);
+        if (account.getRole() == Role.ADMIN && isCentralEmployee(account)) {
+            return PageResponse.of(inventoryRepository.findAll(pageable).map(inventoryMapper::toResponse));
+        }
+        Branch branch = currentBranch(account);
         return listBranch(branch.getBranchId(), pageable);
     }
 
@@ -56,19 +64,27 @@ public class InventoryService {
 
     @Transactional(readOnly = true)
     public PageResponse<InventoryResponse> getBranch(String username, String branchId, Pageable pageable) {
+        String trimmed = validateBranchId(branchId);
         Account account = findAccount(username);
-        Branch ownBranch = currentBranch(account);
-        Branch targetBranch = findBranch(branchId);
-        if (!ownBranch.getBranchId().equalsIgnoreCase(targetBranch.getBranchId())
-                && account.getRole() != Role.ADMIN && account.getRole() != Role.MANAGER) {
-            throw new AppException(ErrorCode.ACCESS_DENIED);
+        Branch targetBranch = findBranch(trimmed);
+        if (account.getRole() != Role.ADMIN) {
+            Branch ownBranch = currentBranch(account);
+            if (!ownBranch.getBranchId().equalsIgnoreCase(targetBranch.getBranchId())
+                    && account.getRole() != Role.MANAGER) {
+                throw new AppException(ErrorCode.ACCESS_DENIED);
+            }
         }
         return listBranch(targetBranch.getBranchId(), pageable);
     }
 
     @Transactional(readOnly = true)
     public PageResponse<InventoryResponse> getLowStock(String username, Pageable pageable) {
-        Branch branch = currentBranch(findAccount(username));
+        Account account = findAccount(username);
+        if (account.getRole() == Role.ADMIN && isCentralEmployee(account)) {
+            return PageResponse.of(inventoryRepository.findAllLowStock(pageable)
+                    .map(inventoryMapper::toResponse));
+        }
+        Branch branch = currentBranch(account);
         return PageResponse.of(inventoryRepository.findLowStock(branch.getBranchId(), pageable)
                 .map(inventoryMapper::toResponse));
     }
@@ -116,6 +132,13 @@ public class InventoryService {
                 .orElseThrow(() -> new AppException(ErrorCode.INVALID_CREDENTIALS));
     }
 
+    private boolean isCentralEmployee(Account account) {
+        return employeeRepository.findById(account.getEmployeeId())
+                .map(Employee::getBranchId)
+                .map(id -> "CN0".equalsIgnoreCase(id.trim()))
+                .orElse(false);
+    }
+
     private Branch currentBranch(Account account) {
         Employee employee = employeeRepository.findById(account.getEmployeeId())
                 .filter(found -> Boolean.TRUE.equals(found.getActive()))
@@ -136,28 +159,20 @@ public class InventoryService {
     }
 
     private Branch findBranch(String branchId) {
-        java.util.Optional<Branch> branch = branchRepository.findById(branchId);
-        if (branch.isPresent()) {
-            return branch.get();
+        String trimmed = validateBranchId(branchId);
+        return branchRepository.findById(trimmed)
+                .orElseThrow(() -> new AppException(ErrorCode.BRANCH_NOT_FOUND));
+    }
+
+    private String validateBranchId(String branchId) {
+        if (branchId == null || branchId.isBlank()) {
+            throw new AppException(ErrorCode.BRANCH_NOT_FOUND);
         }
-        if (branchId.matches("(?i)CN\\d+")) {
-            try {
-                int num = Integer.parseInt(branchId.substring(2));
-                for (String alias : java.util.List.of(
-                        String.format(java.util.Locale.ROOT, "CN%03d", num),
-                        String.format(java.util.Locale.ROOT, "CN%02d", num),
-                        String.format(java.util.Locale.ROOT, "CN%d", num))) {
-                    if (!alias.equalsIgnoreCase(branchId)) {
-                        java.util.Optional<Branch> found = branchRepository.findById(alias);
-                        if (found.isPresent()) {
-                            return found.get();
-                        }
-                    }
-                }
-            } catch (NumberFormatException ignored) {
-            }
+        String trimmed = branchId.trim().toUpperCase(java.util.Locale.ROOT);
+        if (!VALID_BRANCH_CODES.contains(trimmed)) {
+            throw new AppException(ErrorCode.BRANCH_INVALID_ID);
         }
-        throw new AppException(ErrorCode.BRANCH_NOT_FOUND);
+        return trimmed;
     }
 
     private void requireProduct(String productId) {

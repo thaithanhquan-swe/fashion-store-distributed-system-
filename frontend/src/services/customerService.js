@@ -15,6 +15,17 @@ const toCustomer = (c) => ({
   active: c.active !== false,
 })
 
+const normalizePaymentMethod = (value) => {
+  if (!value) return value
+  const upper = value.trim().toUpperCase()
+  if (upper === 'TIEN_MAT' || upper === 'THE' || upper === 'CHUYEN_KHOAN') return upper
+  const lower = value.trim().toLowerCase()
+  if (lower.startsWith('ti') && lower.includes('m')) return 'TIEN_MAT'
+  if (lower.startsWith('chuy')) return 'CHUYEN_KHOAN'
+  if (lower.startsWith('th')) return 'THE'
+  return value
+}
+
 const toInvoice = (i) => ({
   invoiceId: i.invoiceId,
   branchId: i.branchId,
@@ -22,7 +33,7 @@ const toInvoice = (i) => ({
   employeeId: i.employeeId,
   createdAt: i.createdAt,
   totalAmount: Number(i.totalAmount),
-  paymentMethod: i.paymentMethod,
+  paymentMethod: normalizePaymentMethod(i.paymentMethod),
   status: i.status,
 })
 

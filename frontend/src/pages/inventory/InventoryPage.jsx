@@ -93,7 +93,7 @@ export default function InventoryPage() {
         stockStatus: stockFilter,
       }),
       inventoryService.getInventorySummary({ branchId: scopeBranch }),
-      inventoryService.getInventorySummary({ branchId: null }),
+      isAdmin ? inventoryService.getInventorySummary({ branchId: null }) : Promise.resolve(null),
     ])
       .then(([list, stat, chain]) => {
         if (alive) setResult({ key, rows: list, summary: stat, chain, error: '' })
@@ -104,7 +104,7 @@ export default function InventoryPage() {
     return () => {
       alive = false
     }
-  }, [scopeBranch, search, stockFilter, reload])
+  }, [isAdmin, scopeBranch, search, stockFilter, reload])
 
   const branchOptions = useMemo(
     () =>

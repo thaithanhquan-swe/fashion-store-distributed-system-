@@ -69,8 +69,10 @@ public class DashboardService {
         int days = normalizeDays(daysParam);
         TimeWindow window = TimeWindow.of(days);
 
-        List<Invoice> currentInvoices = invoiceRepository.findAllByCreatedAtBetween(window.from, window.to);
-        List<Invoice> previousInvoices = invoiceRepository.findAllByCreatedAtBetween(window.prevFrom, window.prevTo);
+        List<Invoice> currentInvoices = activeInvoices(
+                invoiceRepository.findAllByCreatedAtBetween(window.from, window.to));
+        List<Invoice> previousInvoices = activeInvoices(
+                invoiceRepository.findAllByCreatedAtBetween(window.prevFrom, window.prevTo));
 
         Map<String, String> branchNames = loadBranchNameMap();
         Map<String, Product> productMap = loadProductMap();
@@ -105,10 +107,10 @@ public class DashboardService {
         int days = normalizeDays(daysParam);
         TimeWindow window = TimeWindow.of(days);
 
-        List<Invoice> currentInvoices = invoiceRepository
-                .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to);
-        List<Invoice> previousInvoices = invoiceRepository
-                .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.prevFrom, window.prevTo);
+        List<Invoice> currentInvoices = activeInvoices(invoiceRepository
+                .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.from, window.to));
+        List<Invoice> previousInvoices = activeInvoices(invoiceRepository
+                .findAllByBranchIdAndCreatedAtBetween(effectiveBranchId, window.prevFrom, window.prevTo));
 
         Map<String, String> branchNames = loadBranchNameMap();
         Map<String, Product> productMap = loadProductMap();
@@ -147,10 +149,10 @@ public class DashboardService {
         LocalDateTime todayStart = now.toLocalDate().atStartOfDay();
         LocalDateTime monthStart = now.toLocalDate().withDayOfMonth(1).atStartOfDay();
 
-        List<Invoice> todayInvoices = invoiceRepository
-                .findAllByEmployeeIdAndCreatedAtBetween(employee.getEmployeeId(), todayStart, now);
-        List<Invoice> monthInvoices = invoiceRepository
-                .findAllByEmployeeIdAndCreatedAtBetween(employee.getEmployeeId(), monthStart, now);
+        List<Invoice> todayInvoices = activeInvoices(invoiceRepository
+                .findAllByEmployeeIdAndCreatedAtBetween(employee.getEmployeeId(), todayStart, now));
+        List<Invoice> monthInvoices = activeInvoices(invoiceRepository
+                .findAllByEmployeeIdAndCreatedAtBetween(employee.getEmployeeId(), monthStart, now));
 
         BigDecimal todayRevenue = todayInvoices.stream()
                 .map(Invoice::getTotalAmount)
@@ -196,14 +198,22 @@ public class DashboardService {
         return days;
     }
 
+    // Chỉ chấp nhận 3 mã chi nhánh chuẩn: CN1, CN2, CN3
+    private static final java.util.Set<String> VALID_BRANCH_CODES =
+            java.util.Set.of("CN1", "CN2", "CN3");
+
     private String resolveManagerBranchId(Account account, String branchIdParam) {
         if (account.getRole() == Role.ADMIN) {
             if (branchIdParam != null && !branchIdParam.isBlank()) {
-                return branchIdParam.trim();
+                String trimmed = branchIdParam.trim().toUpperCase(java.util.Locale.ROOT);
+                if (!VALID_BRANCH_CODES.contains(trimmed)) {
+                    throw new AppException(ErrorCode.BRANCH_INVALID_ID);
+                }
+                return trimmed;
             }
             return branchRepository.findFirstByActiveTrueOrderByBranchIdAsc()
                     .map(Branch::getBranchId)
-                    .orElse("CN01");
+                    .orElse("CN1");
         }
 
         if (account.getRole() == Role.MANAGER) {
@@ -226,8 +236,15 @@ public class DashboardService {
                 .orElseThrow(() -> new AppException(ErrorCode.ACCESS_DENIED));
     }
 
+    private List<Invoice> activeInvoices(List<Invoice> invoices) {
+        return invoices.stream()
+                .filter(inv -> !"DA_HUY".equalsIgnoreCase(inv.getStatus()))
+                .toList();
+    }
+
     private Map<String, String> loadBranchNameMap() {
         return branchRepository.findAll().stream()
+                .filter(b -> !"CN0".equalsIgnoreCase(b.getBranchId()))
                 .collect(Collectors.toMap(
                         Branch::getBranchId,
                         b -> b.getBranchName() != null ? b.getBranchName() : b.getBranchId(),

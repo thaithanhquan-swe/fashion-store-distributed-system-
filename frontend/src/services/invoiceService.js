@@ -10,6 +10,17 @@ export const PAYMENT_METHOD = { TIEN_MAT: 'TIEN_MAT', THE: 'THE', CHUYEN_KHOAN: 
 export const PAYMENT_LABEL = { TIEN_MAT: 'Tiền mặt', THE: 'Thẻ', CHUYEN_KHOAN: 'Chuyển khoản' }
 export const INVOICE_STATUS = { PAID: 'DA_THANH_TOAN', CANCELLED: 'DA_HUY' }
 
+const normalizePaymentMethod = (value) => {
+  if (!value) return value
+  const upper = value.trim().toUpperCase()
+  if (PAYMENT_LABEL[upper]) return upper
+  const lower = value.trim().toLowerCase()
+  if (lower.startsWith('ti') && lower.includes('m')) return PAYMENT_METHOD.TIEN_MAT
+  if (lower.startsWith('chuy')) return PAYMENT_METHOD.CHUYEN_KHOAN
+  if (lower.startsWith('th')) return PAYMENT_METHOD.THE
+  return value
+}
+
 
 const norm = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd')
 
@@ -22,7 +33,7 @@ const toInvoice = (i, customerName) => ({
   employeeName: i.employeeId,
   createdAt: i.createdAt,
   totalAmount: Number(i.totalAmount),
-  paymentMethod: i.paymentMethod,
+  paymentMethod: normalizePaymentMethod(i.paymentMethod),
   status: i.status,
 })
 

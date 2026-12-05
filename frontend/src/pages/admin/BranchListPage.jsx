@@ -22,7 +22,9 @@ export default function BranchListPage() {
     <div>
       <header className="mb-6">
         <h1 className="font-display text-2xl font-bold text-ink">Chi nhánh</h1>
-        <p className="mt-1 text-sm text-ink/60">Ba chi nhánh trong chuỗi, số liệu 30 ngày gần nhất.</p>
+        <p className="mt-1 text-sm text-ink/60">
+          {data ? `${data.length} chi nhánh trong chuỗi, số liệu 30 ngày gần nhất.` : 'Số liệu 30 ngày gần nhất.'}
+        </p>
       </header>
 
       {error ? (
@@ -55,7 +57,7 @@ export default function BranchListPage() {
                     <h2 className="font-display text-xl font-bold text-ink">{b.name}</h2>
                     <p className="text-xs font-semibold text-ink/50">{b.branchId}</p>
                   </div>
-                  <Badge tone="ok">Đang hoạt động</Badge>
+                  <Badge tone={b.statusTone}>{b.statusLabel}</Badge>
                 </div>
 
                 <ul className="mt-4 space-y-2 text-sm text-ink/70">
