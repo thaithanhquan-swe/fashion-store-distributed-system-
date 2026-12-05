@@ -8,6 +8,9 @@ import com.fashionstore.backend.dto.response.SiteSyncResponse;
 import com.fashionstore.backend.exception.AppException;
 import com.fashionstore.backend.exception.ErrorCode;
 import jakarta.annotation.PreDestroy;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -48,7 +51,8 @@ public class SiteService {
 
     static final int SLOW_MS = 300;
     static final int PING_TIMEOUT_SECONDS = 3;
-    static final long CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(3);
+    static final int TCP_PRECHECK_TIMEOUT_MS = 600;
+    static final long CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(10);
     static final String CENTRAL = "CENTRAL";
     static final String STATUS_ONLINE = "ONLINE";
     static final String STATUS_DEGRADED = "DEGRADED";
@@ -74,23 +78,28 @@ public class SiteService {
     // ---------------------------------------------------------------- danh sách
 
     public List<SiteResponse> getSites() {
+        return loadOrGetCachedSites().sites();
+    }
+
+    private CachedSites loadOrGetCachedSites() {
         CachedSites cache = cachedSites.get();
         if (cache != null && System.nanoTime() < cache.expiresAtNanos()) {
-            return cache.sites();
+            return cache;
         }
         synchronized (this) {
             cache = cachedSites.get();
             if (cache != null && System.nanoTime() < cache.expiresAtNanos()) {
-                return cache.sites();
+                return cache;
             }
-            List<SiteResponse> sites = loadSites();
-            cachedSites.set(new CachedSites(System.nanoTime() + CACHE_TTL_NANOS, sites));
-            return sites;
+            CachedSites fresh = loadSitesWithRole();
+            cachedSites.set(fresh);
+            return fresh;
         }
     }
 
     public SiteSummaryResponse getSummary(String branchId) {
-        List<SiteResponse> sites = getSites();
+        CachedSites cached = loadOrGetCachedSites();
+        List<SiteResponse> sites = cached.sites();
         String branch = normalizeBranch(branchId);
         List<SiteResponse> relevant = sites.stream()
                 .filter(site -> branch == null
@@ -106,11 +115,12 @@ public class SiteService {
                 .mapToInt(Integer::intValue)
                 .sum();
         String status = offline > 0 ? STATUS_OFFLINE : degraded > 0 ? STATUS_DEGRADED : STATUS_ONLINE;
-        return new SiteSummaryResponse(status, offline, degraded, pending);
+        return new SiteSummaryResponse(status, offline, degraded, pending, cached.centralRole());
     }
 
     public SitePingResponse pingSite(String siteId) {
         SiteNode node = findNode(siteId);
+        cachedSites.set(null);
         PingResult ping = pingWithTimeout(node);
         return new SitePingResponse(ping.ok(), ping.latencyMs());
     }
@@ -122,6 +132,7 @@ public class SiteService {
         if ("central".equals(node.kind())) {
             throw new AppException(ErrorCode.SITE_CANNOT_SYNC);
         }
+        cachedSites.set(null);
         PingResult ping = pingWithTimeout(node);
         if (!ping.ok()) {
             throw new AppException(ErrorCode.SITE_UNREACHABLE);
@@ -239,7 +250,7 @@ public class SiteService {
 
     // ---------------------------------------------------------------- dữ liệu nền
 
-    private List<SiteResponse> loadSites() {
+    private CachedSites loadSitesWithRole() {
         Environment environment;
         try {
             environment = readEnvironment();
@@ -292,12 +303,13 @@ public class SiteService {
                 .filter(value -> value != null)
                 .max(LocalDateTime::compareTo)
                 .orElse(null);
-        return sites.stream()
+        List<SiteResponse> result = sites.stream()
                 .map(site -> "central".equals(site.kind())
                         ? new SiteResponse(site.siteId(), site.name(), site.kind(), site.branchId(), site.host(),
                                 site.status(), site.latencyMs(), centralLastSync, 0)
                         : site)
                 .toList();
+        return new CachedSites(System.nanoTime() + CACHE_TTL_NANOS, centralRole, result);
     }
 
     private List<SiteNode> buildNodes(Environment environment, boolean centralRole) {
@@ -411,6 +423,9 @@ public class SiteService {
 
     private PingResult pingNow(SiteNode node) {
         long startedAt = System.nanoTime();
+        if (!node.local() && !isTcpReachableIfPortSpecified(node.host())) {
+            return new PingResult(false, null);
+        }
         try (Connection connection = dataSource.getConnection()) {
             if (node.local()) {
                 readString(connection, "SELECT 1");
@@ -427,6 +442,32 @@ public class SiteService {
         } catch (SQLException exception) {
             log.debug("Ping {} thất bại: {}", node.siteId(), exception.getMessage());
             return new PingResult(false, null);
+        }
+    }
+
+    // Nếu data_source có dạng "<host>,<port>" thì kiểm tra TCP nhanh trước khi gọi sp_testlinkedserver
+    // để tránh chờ timeout lâu của OLE DB khi máy site đang tắt.
+    private boolean isTcpReachableIfPortSpecified(String dataSourceHost) {
+        if (dataSourceHost == null || !dataSourceHost.contains(",")) {
+            return true;
+        }
+        String[] parts = dataSourceHost.split(",", 2);
+        String host = parts[0].trim();
+        int port;
+        try {
+            port = Integer.parseInt(parts[1].trim());
+        } catch (NumberFormatException exception) {
+            return true;
+        }
+        if (host.isEmpty() || port <= 0 || port > 65535) {
+            return true;
+        }
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(host, port), TCP_PRECHECK_TIMEOUT_MS);
+            return true;
+        } catch (IOException exception) {
+            log.debug("TCP {}:{} không phản hồi: {}", host, port, exception.getMessage());
+            return false;
         }
     }
 
@@ -648,6 +689,6 @@ public class SiteService {
     private record PingResult(boolean ok, Integer latencyMs) {
     }
 
-    private record CachedSites(long expiresAtNanos, List<SiteResponse> sites) {
+    private record CachedSites(long expiresAtNanos, boolean centralRole, List<SiteResponse> sites) {
     }
 }
