@@ -72,7 +72,7 @@ export default function BranchDetailPage() {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="font-display text-2xl font-bold text-ink">{b.name}</h1>
           <Badge tone="neutral">{b.branchId}</Badge>
-          <Badge tone="ok">Đang hoạt động</Badge>
+          <Badge tone={b.statusTone}>{b.statusLabel}</Badge>
         </div>
         <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-ink/70">
           <li className="flex items-center gap-1.5">
