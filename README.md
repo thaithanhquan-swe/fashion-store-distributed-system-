@@ -2,64 +2,49 @@
 
 Đồ án **Cơ sở dữ liệu phân tán – Quản lý chuỗi cửa hàng thời trang**.
 
-## Bộ khung trong repository
+Tài liệu này giữ trọng tâm **thuần túy vào phần phân tán** (kiến trúc 4 máy, phân mảnh, replication, linked server, giao dịch phân tán 2PC và các khái niệm cần nắm lúc setup).
 
-Đã tạo cấu trúc `database/`, `backend/`, `frontend/` và `docs/` theo mục 12.
-
-- **Database:** Đầy đủ 8 script SQL cho cả Central (Fashion_Central) và 3 site (Fashion_Store). Đã cấu hình Linked Server, Merge Replication (Mô hình B1 chốt), trigger kiểm soát chi nhánh/chỉ đọc, Stored Procedures phân tán và Seed data 100 sản phẩm.
-- **Backend:** Spring Boot REST API — 13 controller, 55 endpoint, 73 test pass.
-- **Frontend:** React + Vite — 30 trang, 11/11 service gọi API thật (bao gồm trạng thái site).
-- **Phân tán:** Đã hoàn thiện 100% các script phân tán (Mô hình B1 Merge Replication, Linked Server 4 chiều, SP phân tán, Seed data).
-
-Tài liệu:
+Tài liệu tham khảo khác trong repo:
 
 - [Trạng thái & kế hoạch](docs/PROJECT_STATUS.md) — **nguồn sự thật duy nhất**
 - [Thiết kế kiến trúc](docs/architecture.md)
-- [Hướng dẫn triển khai 4 máy](docs/setup.md)
+- [Hướng dẫn triển khai 4 máy (Runbook chi tiết)](docs/setup.md)
 - [Đối chiếu mẫu giảng viên](docs/gap-analysis.md)
-- [Thiết kế backend](backend/README.md)
-- [Thiết kế frontend](frontend/README.md)
+- [Thiết kế backend](backend/README.md) · [Thiết kế frontend](frontend/README.md)
 
-Các phần phía dưới mô tả kiến trúc mục tiêu và môi trường database của nhóm.
+Hệ thống mô phỏng **3 cửa hàng** và **1 máy chủ trung tâm** triển khai trên **4 máy tính**:
 
-Hệ thống mô phỏng 3 cửa hàng:
+- Máy 1: Central Server (`CN0` – `Fashion_Central`)
+- Máy 2: Store A – Quận 1 (`CN1` – `Fashion_Store`)
+- Máy 3: Store B – Quận 7 (`CN2` – `Fashion_Store`)
+- Máy 4: Store C – Thủ Đức (`CN3` – `Fashion_Store`)
 
-- Store A – Quận 1
-- Store B – Quận 7
-- Store C – Thủ Đức
-
-Hệ thống được triển khai trên **4 máy tính**:
-
-- Máy 1: Central Server
-- Máy 2: Store A – Quận 1
-- Máy 3: Store B – Quận 7
-- Máy 4: Store C – Thủ Đức
-
-Các máy kết nối với nhau qua **Radmin VPN** và **SQL Server Linked Server**.
+Các máy kết nối với nhau qua **Radmin VPN**, **SQL Server Linked Server** và **Merge Replication (Mô hình B1)** trên named instance `FASHION` (cổng TCP cố định `14333`).
 
 ---
 
-# 1. Mục tiêu đề tài
+# 1. Mục tiêu phân tán của đề tài
 
-Hệ thống tập trung vào các nội dung của cơ sở dữ liệu phân tán:
+Hệ thống tập trung giải quyết các bài toán cốt lõi của **Cơ sở dữ liệu phân tán**:
 
-- Phân bố dữ liệu trên nhiều máy.
-- Phân mảnh dữ liệu theo chi nhánh.
-- Replication dữ liệu dùng chung.
-- Truy vấn dữ liệu giữa các Site.
-- Bán hàng tại từng chi nhánh.
-- Cập nhật tồn kho sau khi bán.
-- Đồng bộ dữ liệu dùng chung.
-- Central có thể truy vấn dữ liệu toàn hệ thống.
+- Phân bố dữ liệu trên nhiều máy (4 node).
+- Phân mảnh dữ liệu theo chi nhánh (ngang nguyên thủy + ngang dẫn xuất).
+- Nhân bản (Replication) dữ liệu dùng chung và đồng bộ 2 chiều (Merge Replication – Mô hình B1).
+- Truy vấn dữ liệu phân tán giữa các Site qua Linked Server (`UNION ALL`, tên 4 phần).
+- Bán hàng cục bộ tại từng chi nhánh, khóa tồn kho chống bán âm (Concurrency).
+- Giao dịch phân tán nguyên tử 2 pha (**2PC / MSDTC**) khi điều chuyển kho giữa các chi nhánh.
+- Hoạt động độc lập (offline) khi Central mất kết nối và tự đồng bộ lại khi có mạng.
 
-Nghiệp vụ chính:
+Luồng nghiệp vụ phân tán chính:
 
 ```text
-Bán hàng
-    ↓
-Cập nhật tồn kho
-    ↓
-Đồng bộ dữ liệu cần thiết
+Bán hàng tại Site (cục bộ)
+        ↓
+Khóa tồn & cập nhật TonKho (SERIALIZABLE / UPDLOCK)
+        ↓
+Đồng bộ 2 chiều về Central (Merge Agent / Linked Server)
+        ↓
+Central tổng hợp & truy vấn toàn chuỗi
 ```
 
 ---
@@ -68,799 +53,378 @@ Cập nhật tồn kho
 
 ```text
                          MÁY 1
-                   CENTRAL SERVER
-                  Fashion_Central
-                         │
-                         │
-                    Radmin VPN
-                         │
-          ┌──────────────┼──────────────┐
-          │              │              │
-          ▼              ▼              ▼
+                    CENTRAL SERVER
+             Fashion_Central + Distributor
+                   (Mã CN: CN0)
+                          │
+                     Radmin VPN
+                          │
+           ┌──────────────┼──────────────┐
+           │              │              │
+           ▼              ▼              ▼
 
         MÁY 2          MÁY 3          MÁY 4
-
-      STORE A Q1      STORE B Q7     STORE C THỦ ĐỨC
-
-     Fashion_Store   Fashion_Store   Fashion_Store
-
-          CN1             CN2             CN3
+      STORE A Q1     STORE B Q7    STORE C THỦ ĐỨC
+     Fashion_Store  Fashion_Store  Fashion_Store
+         CN1            CN2            CN3
 ```
 
-Mô hình kết nối:
+Mô hình kết nối hình sao (Hub-and-Spoke):
 
 ```text
-Q1 ───────┐
-          │
-Q7 ───────┼──── CENTRAL
-          │
-THỦ ĐỨC ──┘
+Q1 (CN1) ──────┐
+               │
+Q7 (CN2) ──────┼──── CENTRAL (CN0)
+               │
+THỦ ĐỨC (CN3) ─┘
 ```
 
-Các Site **không bắt buộc kết nối trực tiếp với nhau**.
-
-Central đóng vai trò trung tâm kết nối.
+Các Site **không bắt buộc kết nối trực tiếp với nhau**. Central đóng vai trò trung tâm điều phối đồng bộ và tổng hợp truy vấn toàn hệ thống.
 
 ---
 
-# 3. Phân chia 4 máy
+# 3. Phân chia 4 máy & Quy tắc trong suốt
 
-| Máy   | Vai trò           | Database          | Mã chi nhánh |
-| ----- | ----------------- | ----------------- | ------------ |
-| Máy 1 | Central Server    | Fashion_Central | CN0        |
-| Máy 2 | Store A – Quận 1  | Fashion_Store   | CN1        |
-| Máy 3 | Store B – Quận 7  | Fashion_Store   | CN2        |
-| Máy 4 | Store C – Thủ Đức | Fashion_Store   | CN3        |
+| Máy   | Vai trò           | Database          | Mã chi nhánh | Vai trò phân tán |
+| ----- | ----------------- | ----------------- | ------------ | ---------------- |
+| Máy 1 | Central Server    | `Fashion_Central` | `CN0`        | Publisher + Distributor + Tổng hợp báo cáo |
+| Máy 2 | Store A – Quận 1  | `Fashion_Store`   | `CN1`        | Subscriber + Ghi giao dịch cục bộ Q1 |
+| Máy 3 | Store B – Quận 7  | `Fashion_Store`   | `CN2`        | Subscriber + Ghi giao dịch cục bộ Q7 |
+| Máy 4 | Store C – Thủ Đức | `Fashion_Store`   | `CN3`        | Subscriber + Ghi giao dịch cục bộ Thủ Đức |
 
----
-
-# 4. Các bảng chính
-
-Theo yêu cầu đề tài, hệ thống tập trung vào 6 bảng:
-
-```text
-SanPham
-ChiNhanh
-TonKho
-KhachHang
-HoaDon
-ChiTietHoaDon
-```
+> **Quy tắc trong suốt (Location & Replication Transparency):**
+> 1. **Tên CSDL ở cả 3 site phải giống hệt nhau (`Fashion_Store`)** — không dùng tên riêng `Fashion_Q1`, `Fashion_Q7`, `Fashion_ThuDuc`.
+> 2. **Tên Linked Server cố định theo đích:** `SITE_Q1`, `SITE_Q7`, `SITE_THUDUC` (trên Central) và `CENTRAL` (trên mỗi site).
+>
+> Nhờ đó, câu truy vấn 4 phần (`SITE_Q1.Fashion_Store.dbo.TonKho`) hay Stored Procedure viết một lần chạy được đồng nhất trên mọi site mà không cần sửa đường dẫn.
 
 ---
 
-## 4.1. SanPham
+# 4. Phân bố 8 bảng trong hệ thống phân tán
 
-Lưu thông tin sản phẩm.
+Schema dùng chung (`database/common.sql`) gồm **8 bảng**, phân loại theo vai trò phân tán:
 
-Ví dụ:
-
-```text
-MaSanPham
-TenSanPham
-LoaiSanPham
-GiaBan
-TrangThai
-```
-
----
-
-## 4.2. ChiNhanh
-
-Lưu thông tin các cửa hàng.
-
-Ví dụ:
-
-```text
-MaChiNhanh
-TenChiNhanh
-DiaChi
-SoDienThoai
-TrangThai
-```
-
-Quy ước:
-
-```text
-CN01 → Store A – Quận 1
-CN02 → Store B – Quận 7
-CN03 → Store C – Thủ Đức
-```
+| Bảng | Loại phân bố | Cách phân mảnh / nhân bản | Nơi ghi chính |
+| --- | --- | --- | --- |
+| `SanPham` | Dùng chung (không lọc) | Nhân bản từ Central → 3 Site (Site chỉ đọc) | Central |
+| `KhachHang` | Dùng chung (không lọc) | Nhân bản **2 chiều** giữa Central ↔ 3 Site | Central & 3 Site |
+| `ChiNhanh` | Cục bộ (**không publish**) | Central giữ 4 dòng (`CN0`–`CN3`); mỗi Site tự có 1 dòng của mình | Tự tạo khi chạy script DB |
+| `NhanVien` | Phân mảnh **ngang nguyên thủy** | Lọc theo `MaChiNhanh` (`CN1` / `CN2` / `CN3`) | Central → Site |
+| `TonKho` | Phân mảnh **ngang nguyên thủy** | Lọc theo `MaChiNhanh` (`CN1` / `CN2` / `CN3`) | Site sở hữu ↔ Central |
+| `HoaDon` | Phân mảnh **ngang nguyên thủy** | Lọc theo `MaChiNhanh` (`CN1` / `CN2` / `CN3`) | Site sở hữu → Central |
+| `ChiTietHoaDon` | Phân mảnh **ngang dẫn xuất** | Join Filter theo `HoaDon.MaHoaDon` | Site sở hữu → Central |
+| `TaiKhoan` | Phân mảnh **ngang dẫn xuất** | Join Filter theo `NhanVien.MaNhanVien` (Site chỉ đọc để đăng nhập offline) | Central → Site |
 
 ---
 
-## 4.3. TonKho
+# 5. Phân bố dữ liệu tại từng Site
 
-Lưu số lượng sản phẩm tại từng chi nhánh.
+## Store A – Quận 1 (`CN1`)
 
-Ví dụ:
-
-```text
-MaChiNhanh
-MaSanPham
-SoLuongTon
-```
-
-Ví dụ:
+Database: `Fashion_Store` — chỉ chứa dữ liệu thuộc `MaChiNhanh = 'CN1'`:
 
 ```text
-CN01 | SP001 | 10
-CN02 | SP001 | 5
-CN03 | SP001 | 8
+TonKho (MaChiNhanh = 'CN1')
+HoaDon (MaChiNhanh = 'CN1')
+NhanVien (MaChiNhanh = 'CN1')
+ChiTietHoaDon (của các HoaDon thuộc CN1)
+TaiKhoan (của các NhanVien thuộc CN1)
++ Toàn bộ SanPham, KhachHang dùng chung
 ```
 
-Mỗi chi nhánh có tồn kho riêng.
+## Store B – Quận 7 (`CN2`)
+
+Database: `Fashion_Store` — chỉ chứa dữ liệu thuộc `MaChiNhanh = 'CN2'`.
+
+## Store C – Thủ Đức (`CN3`)
+
+Database: `Fashion_Store` — chỉ chứa dữ liệu thuộc `MaChiNhanh = 'CN3'`.
 
 ---
 
-## 4.4. KhachHang
+# 6. Phân mảnh dữ liệu (Fragmentation)
 
-Lưu thông tin khách hàng.
+## 6.1. Phân mảnh ngang nguyên thủy (`TonKho`, `HoaDon`, `NhanVien`)
 
-Ví dụ:
+Chia theo thuộc tính `MaChiNhanh` của chính bảng đó:
 
 ```text
-MaKhachHang
-HoTen
-SoDienThoai
-Email
-DiaChi
+TonKho_Q1     = TonKho WHERE MaChiNhanh = 'CN1'
+TonKho_Q7     = TonKho WHERE MaChiNhanh = 'CN2'
+TonKho_ThuDuc = TonKho WHERE MaChiNhanh = 'CN3'
 ```
 
-`KhachHang` là dữ liệu dùng chung và có thể được replication giữa các Site.
-
----
-
-## 4.5. HoaDon
-
-Lưu giao dịch bán hàng.
-
-Ví dụ:
+Ví dụ phân tán tồn kho cho sản phẩm `SP001`:
 
 ```text
-MaHoaDon
-MaChiNhanh
-MaKhachHang
-NgayLap
-TongTien
+CN1 | SP001 | 10   (lưu tại Q1)
+CN2 | SP001 | 5    (lưu tại Q7)
+CN3 | SP001 | 8    (lưu tại Thủ Đức)
 ```
 
-Hóa đơn được phân mảnh theo chi nhánh.
-
----
-
-## 4.6. ChiTietHoaDon
-
-Lưu sản phẩm thuộc từng hóa đơn.
-
-Ví dụ:
+`HoaDon` và `NhanVien` cũng phân mảnh ngang tương tự:
 
 ```text
-MaHoaDon
-MaSanPham
-SoLuong
-DonGia
-ThanhTien
+CN1 → Site Q1 (Fashion_Store)
+CN2 → Site Q7 (Fashion_Store)
+CN3 → Site Thủ Đức (Fashion_Store)
 ```
 
-`ChiTietHoaDon` được phân mảnh theo `HoaDon`.
+## 6.2. Phân mảnh ngang dẫn xuất (`ChiTietHoaDon`, `TaiKhoan`)
 
----
-
-# 5. Phân bố dữ liệu
-
-## Store A – Quận 1
-
-Database:
+`ChiTietHoaDon` không có cột `MaChiNhanh`, nên được phân mảnh dẫn xuất dựa trên `HoaDon` (`MaHoaDon`). Tương tự, `TaiKhoan` phân mảnh dẫn xuất dựa trên `NhanVien` (`MaNhanVien`):
 
 ```text
-Fashion_Q1
-```
-
-Chứa dữ liệu thuộc:
-
-```text
-MaChiNhanh = 'CN01'
-```
-
-Ví dụ:
-
-```text
-TonKho CN01
-HoaDon CN01
-ChiTietHoaDon của các hóa đơn CN01
-```
-
----
-
-## Store B – Quận 7
-
-Database:
-
-```text
-Fashion_Q7
-```
-
-Chứa dữ liệu thuộc:
-
-```text
-MaChiNhanh = 'CN02'
-```
-
----
-
-## Store C – Thủ Đức
-
-Database:
-
-```text
-Fashion_ThuDuc
-```
-
-Chứa dữ liệu thuộc:
-
-```text
-MaChiNhanh = 'CN03'
-```
-
----
-
-# 6. Phân mảnh dữ liệu
-
-## TonKho
-
-`TonKho` được phân mảnh ngang theo `MaChiNhanh`.
-
-```text
-TonKho_Q1
-=
-TonKho WHERE MaChiNhanh = 'CN01'
-```
-
-```text
-TonKho_Q7
-=
-TonKho WHERE MaChiNhanh = 'CN02'
-```
-
-```text
-TonKho_ThuDuc
-=
-TonKho WHERE MaChiNhanh = 'CN03'
-```
-
-Như vậy:
-
-```text
-Fashion_Q1
-→ chỉ quản lý tồn kho Q1
-
-Fashion_Q7
-→ chỉ quản lý tồn kho Q7
-
-Fashion_ThuDuc
-→ chỉ quản lý tồn kho Thủ Đức
-```
-
----
-
-## HoaDon
-
-`HoaDon` cũng được phân mảnh ngang theo `MaChiNhanh`.
-
-```text
-CN01 → Fashion_Q1
-CN02 → Fashion_Q7
-CN03 → Fashion_ThuDuc
-```
-
----
-
-## ChiTietHoaDon
-
-`ChiTietHoaDon` không cần có `MaChiNhanh`.
-
-Nó được phân mảnh dẫn xuất dựa trên `HoaDon`.
-
-Ví dụ:
-
-```text
-HoaDon HD001 thuộc CN02
+HoaDon Q7-HD000001 thuộc CN2
         ↓
-ChiTietHoaDon của HD001
+ChiTietHoaDon của Q7-HD000001
         ↓
-lưu tại Fashion_Q7
+chỉ lưu tại Site Q7 (Fashion_Store)
 ```
+
+## 6.3. Ba quy tắc kiểm chứng & Định danh toàn cục
+
+1. **Đầy đủ (Completeness):** Tổng các mảnh ở 3 site không bỏ sót bản ghi nào của 3 chi nhánh.
+2. **Tái thiết (Reconstruction):** Dùng `UNION ALL` ghép dữ liệu 3 site thu lại đúng dữ liệu toàn chuỗi.
+3. **Tách biệt (Disjointness):** Dữ liệu `CN1`, `CN2`, `CN3` không trùng lặp chéo giữa các site (`partition_options = 2`).
+
+**Tránh đụng khóa chính khi nhiều site cùng ghi:**
+
+- Seed data dùng tiền tố site: `Q1-KH001`, `Q7-KH001`, `TD-KH001` và `Q1-HD000001`, `Q7-HD000001`, `TD-HD000001`.
+- Backend khi bán hàng sinh mã hóa đơn dạng `<MaChiNhanh>-HD<random>` (ví dụ `CN1-HD...`).
+- Bảng `KhachHang` bỏ ràng buộc `UNIQUE(SoDienThoai)` (thay bằng non-clustered index); `TaiKhoan.MaTaiKhoan` dùng `IDENTITY(1,1) NOT FOR REPLICATION`.
+
+## 6.4. Vì sao dùng Phân mảnh ngang mà không dùng Phân mảnh dọc?
+
+| Tiêu chí | Phân mảnh ngang *(Dự án đang dùng)* | Phân mảnh dọc *(Không dùng)* |
+| --- | --- | --- |
+| **Cách chia** | Chia theo **dòng** (`WHERE MaChiNhanh = 'CN1'\|'CN2'\|'CN3'`) | Chia theo **cột** (nhóm cột A ở máy này, nhóm cột B + khóa chính ở máy khác) |
+| **Khớp nghiệp vụ chuỗi cửa hàng** | 3 cửa hàng có **cùng nghiệp vụ**, chỉ khác dữ liệu của chi nhánh nào → mỗi site giữ đủ cột cho các dòng của mình | Chỉ hợp khi các phòng ban dùng các tập cột rời nhau, không hợp mô hình đa chi nhánh |
+| **Hoạt động Offline** | Site có đủ 100% cột để bán hàng, lập hóa đơn, trừ kho cục bộ khi mất mạng Central | Phải `JOIN` xuyên mạng sang máy khác mới lấy đủ cột → mất Central là giao dịch bị chặn |
+| **Đồng nhất Schema & Code** | Cả 4 máy dùng chung schema `common.sql` (giữ tính trong suốt cho JPA entity & SP) | Mỗi máy có tập cột khác nhau, phá vỡ cấu trúc dùng chung |
+| **Tái thiết & Replication** | Tái thiết đơn giản bằng `UNION ALL`; Merge Replication hỗ trợ sẵn qua *Subset Filter* & *Join Filter* | Tái thiết phải `JOIN` khóa chính qua mạng (tốn chi phí, phức tạp khóa ngoại) |
+
+> Dù mật khẩu `TaiKhoan` thường gợi ý tách dọc ở Central, dự án vẫn giữ đủ cột và phân mảnh **ngang dẫn xuất** theo `NhanVien` để nhân viên tại site **vẫn đăng nhập và bán hàng được khi mất kết nối Central**.
 
 ---
 
-# 7. Replication dữ liệu
+# 7. Replication dữ liệu (Mô hình B1 – Merge Replication)
 
-Dữ liệu phù hợp nhất để replication là:
+Dự án chốt **Merge Replication theo Mô hình B1** (`database/replication.sql`): **site là nguồn ghi trực tiếp của chi nhánh mình**, Merge Agent đồng bộ **2 chiều** với Central.
 
-```text
-KhachHang
-```
+> **Vì sao chọn Merge Replication thay vì Transactional Replication?**
+> Transactional Replication chỉ đẩy **1 chiều** (Publisher → Subscriber), khiến site không tự ghi cục bộ và không bán được khi mất Central. Merge Replication hỗ trợ **ghi 2 chiều** và **hoạt động offline**: khi mất mạng, thay đổi được giữ trong metadata tại site và tự hợp nhất về Central khi có mạng lại.
 
-Ví dụ khách hàng được tạo tại Quận 7:
-
-```text
-Fashion_Q7
-     ↓
-Tạo KH001
-     ↓
-Central
-     ↓
-Q1 + Thủ Đức
-```
-
-Sau khi đồng bộ:
+Ví dụ khách hàng `Q7-KH001` được tạo tại Quận 7:
 
 ```text
-Fashion_Q1      → có KH001
-Fashion_Q7      → có KH001
-Fashion_ThuDuc  → có KH001
-Fashion_Central → có KH001
+Site Q7 (Fashion_Store)
+     ↓  Tạo Q7-KH001 (cục bộ)
+Merge Agent (đồng bộ lên Central)
+     ↓
+Central (Fashion_Central)
+     ↓  Merge Agent (phát tán xuống các site còn lại)
+Q1 + Thủ Đức (nhận Q7-KH001)
 ```
 
-Nhờ đó khách đã mua tại Q7 vẫn có thể được nhận diện khi mua tại Q1 hoặc Thủ Đức.
+Nhờ đó khách đã mua tại Q7 vẫn được nhận diện khi sang mua tại Q1 hoặc Thủ Đức.
+
+## 7.1. Giải thích các khái niệm Replication lúc Setup
+
+Hình dung Merge Replication như hệ thống **tòa soạn báo 2 chiều**:
+
+| Khái niệm | Giải thích dễ hiểu & Vai trò trong dự án |
+| --- | --- |
+| **Publisher** | *Nhà xuất bản gốc* — Máy Central (`Fashion_Central`), nơi giữ dữ liệu toàn chuỗi và phát hành các gói đồng bộ. |
+| **Distributor** | *Kho điều phối trung chuyển* — CSDL `distribution` đặt cục bộ ngay trên Central, lưu cấu hình và lịch sử đồng bộ (`max_distretention = 720` giờ = 30 ngày; nếu site offline quá lâu sẽ hết hạn và phải khởi tạo lại). |
+| **Subscriber** | *Đại lý chi nhánh* — 3 máy site (`Fashion_Store` tại Q1, Q7, Thủ Đức). Trong Mô hình B1, Subscriber vừa nhận dữ liệu vừa **tự ghi cục bộ** rồi gửi ngược lên Central. |
+| **Publication** | *Gói xuất bản* — Tập hợp các bảng và bộ lọc cấp cho từng site. Dự án có **3 Publication riêng**: `Pub_Fashion_Store_Q1` (`CN1`), `Pub_Fashion_Store_Q7` (`CN2`), `Pub_Fashion_Store_ThuDuc` (`CN3`). |
+| **Article** | *Từng bảng nằm trong Publication* (7 bảng: `SanPham`, `KhachHang`, `NhanVien`, `TonKho`, `HoaDon`, `TaiKhoan`, `ChiTietHoaDon`). Bảng `ChiNhanh` **không** làm Article vì mỗi site tự tạo 1 dòng riêng. |
+| **Subset Filter** | *Bộ lọc ngang nguyên thủy* — Điều kiện `WHERE MaChiNhanh = 'CN1'\|'CN2'\|'CN3'` gắn lên `NhanVien`, `TonKho`, `HoaDon` để mỗi site chỉ nhận dòng của mình (`SanPham`, `KhachHang` không lọc). |
+| **Join Filter** | *Bộ lọc nối bảng (dẫn xuất)* — Lọc gián tiếp cho bảng không có `MaChiNhanh`: `ChiTietHoaDon` nối `HoaDon` qua `MaHoaDon` (`flt_ChiTietHoaDon_HoaDon`); `TaiKhoan` nối `NhanVien` qua `MaNhanVien` (`flt_TaiKhoan_NhanVien`). |
+| **Push Subscription** | *Đăng ký kiểu đẩy từ Central* — Toàn bộ **Merge Agent chạy tập trung trên Central** rồi kết nối xuống 3 site (khác *Pull* là site tự chạy Agent). Nhờ đó chỉ cần quản lý SQL Server Agent ở máy Central. |
+| **Snapshot Agent** | *Tạo ảnh chụp ban đầu* — Chụp schema + dữ liệu khởi tạo theo đúng bộ lọc rồi xuất vào thư mục chia sẻ `\\<IP_CENTRAL>\REPLDATA` (SMB port `445`) để đổ xuống site lần đầu (và làm mới định kỳ 12 giờ). |
+| **Merge Agent** | *Người vận chuyển 2 chiều* — Chạy định kỳ mỗi **5 phút/lần** (do `SQLAgent$FASHION` trên Central chạy), đối chiếu các thay đổi `INSERT/UPDATE/DELETE` và gộp 2 chiều qua tài khoản `distributed_user`. |
+| **Cột `rowguid`** | *Mã định danh dòng toàn cục* — Kiểu `uniqueidentifier ROWGUIDCOL` bắt buộc phải có trên mọi bảng Article (đã khai báo sẵn ở cả 8 bảng trong `common.sql`) để Merge theo dõi lịch sử sửa/xóa của từng dòng trên nhiều máy. |
+| **Conflict Resolution** | *Phân xử xung đột khi sửa trùng* — Khi 2 nơi sửa cùng 1 dòng `KhachHang` trước khi kịp đồng bộ: Merge dùng độ ưu tiên (**Publisher `100.00` > Subscriber `75.00`**), bản thua ghi vào *Replication Monitor → Conflicts*; còn SP đồng bộ thủ công (`sp_DongBoKhachHang`) dùng quy tắc **Last-In-Wins** theo cột `LastModified`. |
 
 ---
 
-# 8. Dữ liệu nào không replication giữa các Site?
+# 8. Dữ liệu nào KHÔNG chia sẻ giữa các Site?
 
-Không replication toàn bộ:
-
-```text
-TonKho
-HoaDon
-ChiTietHoaDon
-```
-
-Ví dụ Q7 bán sản phẩm:
+Các bảng nghiệp vụ theo chi nhánh **không** nhân bản chéo giữa Q1, Q7 và Thủ Đức:
 
 ```text
-TonKho Q7:
-10 → 8
+TonKho        (Q1 chỉ thấy CN1, Q7 chỉ thấy CN2, Thủ Đức chỉ thấy CN3)
+HoaDon        (Q1 chỉ thấy CN1, Q7 chỉ thấy CN2, Thủ Đức chỉ thấy CN3)
+ChiTietHoaDon (đi theo HoaDon của site đó)
 ```
 
-Q1 và Thủ Đức không thay đổi.
-
-Central muốn xem tồn kho toàn hệ thống thì truy vấn từng Site.
+Ví dụ Q7 bán 2 sản phẩm `SP001`: `TonKho` của Q7 giảm `10 → 8`, hóa đơn `Q7-HD...` tạo tại Q7 và được Merge Agent đẩy về **Central** để tổng hợp báo cáo; **Q1 và Thủ Đức hoàn toàn không bị trộn dữ liệu hóa đơn hay tồn kho của Q7**.
 
 ---
 
 # 9. Central Server làm gì?
 
-Database:
-
-```text
-Fashion_Central
-```
+Database: `Fashion_Central` (Máy 1)
 
 Central có nhiệm vụ:
 
-- Kết nối tới Q1.
-- Kết nối tới Q7.
-- Kết nối tới Thủ Đức.
-- Truy vấn dữ liệu toàn hệ thống.
-- Tổng hợp báo cáo.
-- Hỗ trợ đồng bộ dữ liệu dùng chung.
-- Làm trung tâm cho replication khách hàng.
+- Đóng vai trò **Publisher + Distributor** điều phối Merge Replication tới 3 site.
+- Kết nối tới `SITE_Q1`, `SITE_Q7`, `SITE_THUDUC` qua Linked Server.
+- Truy vấn dữ liệu phân tán toàn chuỗi (`UNION ALL`) và cung cấp 3 View tổng hợp: `v_TonKho_ToanBo`, `v_HoaDon_ToanBo`, `v_DoanhThu_TheoChiNhanh`.
+- Điều phối giao dịch chuyển kho phân tán giữa các site (`sp_ChuyenKho_PhanTan` dùng 2PC/MSDTC).
 
-Central **không thay thế database cục bộ của các Site**.
+Central **không thay thế database cục bộ `Fashion_Store` của các Site**.
 
 ---
 
 # 10. Nếu Central mất kết nối thì sao?
 
-Các Site vẫn có database riêng nên vẫn có thể hoạt động cục bộ.
-
-Ví dụ Q7 mất kết nối Central:
+Vì mỗi Site có database `Fashion_Store` riêng (Mô hình B1 + Merge Replication), chi nhánh **vẫn hoạt động cục bộ bình thường**:
 
 ```text
-Fashion_Q7 vẫn hoạt động
+Mất kết nối Central
         ↓
-Vẫn xem tồn kho Q7
+Site Q7 vẫn xem tồn kho CN2
         ↓
-Vẫn bán hàng
+Vẫn đăng nhập offline (nhờ TaiKhoan đã replicate về site)
         ↓
-Vẫn tạo hóa đơn
+Vẫn bán hàng, tạo HoaDon + ChiTietHoaDon, trừ TonKho tại Q7
         ↓
-Vẫn cập nhật tồn kho
+Khi Central có mạng lại → Merge Agent tự đồng bộ bù dữ liệu về Central
 ```
-
-Chỉ có phần:
-
-```text
-Đồng bộ với Central
-```
-
-tạm thời chưa thực hiện được.
-
-Khi kết nối lại, dữ liệu cần đồng bộ sẽ được xử lý tiếp.
 
 ---
 
-# 11. Nghiệp vụ bán hàng
+# 11. Nghiệp vụ bán hàng & Kiểm soát đồng thời (Concurrency)
 
-Ví dụ bán hàng tại Quận 7:
+Luồng bán hàng cục bộ tại một site (`SalesService.checkout` chạy ở mức cô lập **`SERIALIZABLE`**):
 
 ```text
 Nhân viên chọn sản phẩm
         ↓
-Kiểm tra TonKho_Q7
+Khóa dòng tồn kho (PESSIMISTIC_WRITE / UPDLOCK, ROWLOCK)
         ↓
-Đủ số lượng?
-    /          \
- Không          Có
-   │             │
-   ▼             ▼
-Báo hết hàng   Tạo HoaDon
-                  ↓
-          Tạo ChiTietHoaDon
-                  ↓
-           Trừ TonKho_Q7
-                  ↓
-          Hoàn thành bán hàng
-```
-
-Ví dụ:
-
-```text
-SP001 tại Q7
-
-Trước khi bán:
-10 sản phẩm
-
-Khách mua:
-2 sản phẩm
-
-Sau khi bán:
-8 sản phẩm
+Kiểm tra TonKho tại chi nhánh đủ số lượng?
+    /              \
+ Không              Có
+   │                 │
+   ▼                 ▼
+Báo hết hàng     Tạo HoaDon (<MaCN>-HD...)
+                    ↓
+                 Tạo ChiTietHoaDon
+                    ↓
+                 Trừ TonKho cục bộ
+                    ↓
+                 Commit (tránh tồn âm / Lost Update)
 ```
 
 ---
 
-# 12. Cấu trúc Repository
+# 12. Giao dịch phân tán 2PC (MSDTC) — So sánh với các giao thức khác
 
-Project sử dụng cấu trúc đơn giản:
+Ngoài Merge Replication (đồng bộ bất đồng bộ), đề tài bắt buộc chứng minh **Distributed Transaction** cho nghiệp vụ cần nguyên tử tức thời trên nhiều máy, ví dụ chuyển kho từ Q1 sang Q7 (`sp_ChuyenKho_PhanTan` dùng `BEGIN DISTRIBUTED TRANSACTION` + `SET XACT_ABORT ON`).
+
+## 12.1. 2PC (Two-Phase Commit — Cam kết 2 pha) là gì?
+
+**2PC** đảm bảo một giao dịch chạm vào nhiều SQL Server sẽ **hoặc tất cả cùng thành công, hoặc tất cả cùng hủy bỏ (rollback)**. **MSDTC** (Microsoft Distributed Transaction Coordinator) đóng vai trò **Coordinator** điều phối 2 site (**Participants**) theo 2 pha:
 
 ```text
-fashion-store-distributed-system/
-│
-├── README.md
-│
-├── database/
-│   ├── common.sql
-│   ├── Fashion_Central.sql
-│   ├── linked-servers.sql
-│   ├── central-procs.sql
-│   ├── replication.sql
-│   ├── seed.sql
-│   └── sites/
-│       ├── Fashion_Store.sql
-│       └── site-procs.sql
-│
-├── backend/
-├── frontend/
-└── docs/
+   Central (Coordinator - MSDTC)
+       │
+       ├──► Pha 1 (Prepare): Hỏi SITE_Q1 & SITE_Q7 "Thực hiện tạm + khóa dòng xong chưa, sẵn sàng commit?"
+       │       ├── SITE_Q1 trả lời YES (đủ tồn kho, đã khóa) / hoặc NO (lỗi)
+       │       └── SITE_Q7 trả lời YES (đã cộng tạm, ghi log) / hoặc NO (lỗi)
+       │
+       └──► Pha 2 (Commit / Abort):
+               ├── Nếu TẤT CẢ = YES ──► Ra lệnh COMMIT đồng loạt trên cả Q1 & Q7
+               └── Nếu CÓ ÍT NHẤT 1 NO ──► Ra lệnh ROLLBACK cả 2 site (không site nào đổi dữ liệu)
 ```
+
+## 12.2. Có những giao thức khác nào — vì sao không dùng mà chọn 2PC?
+
+| Phương án thay thế | Cơ chế | Vì sao không dùng cho chuyển kho liên site (và chọn 2PC)? |
+| --- | --- | --- |
+| **Ghi rời rạc qua Linked Server (không 2PC)** | Chạy 2 lệnh `UPDATE` độc lập ở Q1 rồi Q7 | Nếu Q1 trừ xong mà Q7 lỗi (mất mạng, thiếu dòng), Q1 mất hàng còn Q7 không nhận → **vi phạm Atomicity**. |
+| **Three-Phase Commit (3PC)** | Thêm pha *Pre-Commit* ở giữa để giảm nguy cơ treo lock nếu Coordinator sập | Tăng thêm vòng truyền mạng qua VPN, vẫn gặp rủi ro khi chia cắt mạng (network partition), và **SQL Server / MSDTC chỉ hỗ trợ gốc chuẩn 2PC**, không hỗ trợ 3PC. |
+| **Saga (Giao dịch bù trừ)** | Tách thành các giao dịch cục bộ + queue; bước sau lỗi thì chạy lệnh bù trừ bước trước | Phải tự code queue, retry, compensating transaction phức tạp ở backend và chỉ đạt *eventual consistency* (trong lúc chưa bù xong vẫn đọc thấy số liệu lệch giữa 2 kho). |
+| **Merge Replication / Outbox** | Đẩy dữ liệu bất đồng bộ theo chu kỳ | Không tạo ra sự thống nhất tức thời trong cùng 1 transaction liên server (dự án dùng Merge cho bán offline & đồng bộ nền, còn chuyển kho liên chi nhánh dùng **2PC** để đảm bảo **ACID mạnh**). |
+
+> **Khác biệt cốt lõi:** Merge Replication cho phép **hoạt động offline** (đồng bộ sau), còn **2PC bắt buộc cả 2 site và MSDTC phải đang online thông suốt** tại thời điểm thực thi.
 
 ---
 
-# 13. Ý nghĩa các file SQL
+# 13. Trigger bảo vệ & Tài khoản `distributed_user`
 
-> Cập nhật 2026-11-01: 3 file cũ `Fashion_Q1.sql` / `Fashion_Q7.sql` / `Fashion_TD.sql`
-> (dump UTF-16 từ SSMS, tên DB riêng lẻ) **đã bị xóa**. Theo quy tắc trong suốt, cả 3 site
-> dùng chung `database/sites/Fashion_Store.sql`. Xem `docs/setup.md` mục 3.1 để biết thứ tự chạy.
-
-## `database/Fashion_Central.sql`
-
-Chạy trên **Máy 1 – Central**. Tạo:
-
-```text
-- Database Fashion_Central
-- 8 bảng: ChiNhanh, ChiTietHoaDon, HoaDon, KhachHang,
-          NhanVien, SanPham, TaiKhoan, TonKho
-- CREATE USER distributed_user (db_datareader, db_datawriter)
-- sp_DongBoSanPham (ví dụ, còn lỗi tên linked server + chỉ đồng bộ TenSanPham)
-```
-
-**Chưa có:** linked server tới 3 site, truy vấn tổng hợp, publication.
+- **Validate chi nhánh (`trg_HoaDon_ValidateBranch`):** Chặn site chèn/sửa `HoaDon` mang `MaChiNhanh` khác với chi nhánh của site đó.
+- **Guard Delete (`INSTEAD OF DELETE`):** Chặn xóa trực tiếp trên các bảng nhân bản (`trg_*_NoDelete` ở Site và `trg_*_GuardDelete` ở Central cho `SanPham`, `KhachHang`, `NhanVien`, `TaiKhoan`).
+- **Vì sao phải dùng `distributed_user` giống nhau trên cả 4 máy?**
+  - Mọi trigger bảo vệ đều có dòng `IF SYSTEM_USER = 'distributed_user' RETURN;`.
+  - Merge Agent và Linked Server đăng nhập bằng `distributed_user` để được phép đồng bộ (kể cả xóa/cập nhật) mà không bị trigger cục bộ chặn. Nếu sai mật khẩu giữa các máy, Replication và Linked Server sẽ báo `Login failed`.
 
 ---
 
-## `database/sites/Fashion_Store.sql`
-
-Chạy trên **cả 3 máy site** (Q1 / Q7 / Thủ Đức). Mở đúng một khối `:setvar SiteBranch`
-(`CN1` / `CN2` / `CN3`) rồi chạy. Tạo:
+# 14. Cấu trúc `database/` & Ý nghĩa các file SQL phân tán
 
 ```text
-- Database Fashion_Store (giống nhau trên cả 3 site)
-- 8 bảng giống Central
-- 1 dòng ChiNhanh tương ứng chi nhánh của máy
-- CREATE USER distributed_user
+database/
+├── linked-servers.sql       Linked Server 4 chiều (SITE_Q1, SITE_Q7, SITE_THUDUC, CENTRAL — port 14333)
+├── common.sql               DDL dùng chung 8 bảng (có rowguid, LastModified, NOT FOR REPLICATION)
+├── Fashion_Central.sql      Tạo DB Fashion_Central + distributed_user + trigger guard + 3 view tổng hợp
+├── central-procs.sql        SP phân tán tên 4 phần + sp_ChuyenKho_PhanTan (2PC)
+├── replication.sql          Distributor + 3 Merge publications + join filters + push subscriptions
+├── seed.sql                 Dữ liệu mẫu (100 SP, 300 TonKho, 15 KH, 10 NV & TK, 7 HĐ tiền tố site)
+└── sites/
+    ├── Fashion_Store.sql    Tạo DB Fashion_Store (chạy cả 3 site, mở đúng :setvar CN1/CN2/CN3)
+    └── site-procs.sql       SP kéo/đẩy thủ công từ site lên CENTRAL
 ```
+
+> - `common.sql` được `:r` tự động bởi `Fashion_Central.sql` và `sites/Fashion_Store.sql`, **không chạy riêng**.
+> - 3 file cũ `Fashion_Q1.sql` / `Fashion_Q7.sql` / `Fashion_TD.sql` đã bị xóa để tuân thủ quy tắc trong suốt (`Fashion_Store`).
 
 ---
 
-## Các file còn lại
+# 15. Hạ tầng mạng & Những khái niệm hay nhầm lúc Setup
 
-```text
-database/common.sql        Schema/SP dùng chung (được :r bởi Fashion_Central.sql và sites/Fashion_Store.sql)
-database/seed.sql          Dữ liệu mẫu theo kịch bản demo
-database/linked-servers.sql Script sp_addlinkedserver (Central + 3 site, cổng 14333)
-database/central-procs.sql Procedure phân tán tên 4 phần
-database/sites/site-procs.sql Procedure kéo/đẩy dữ liệu tại site
-database/replication.sql   Distributor + 3 Merge publications + push subscriptions
-```
+## 15.1. Kết nối Radmin VPN
 
----
+Cả 4 máy tham gia cùng một mạng Radmin VPN (IP tham khảo của nhóm):
 
-# 14. Cấu trúc Backend
+| Máy   | Vai trò | Radmin IP (gắn port instance `FASHION`) |
+| ----- | ------- | --------------------------------------- |
+| Máy 1 | Central | `26.13.244.22,14333` |
+| Máy 2 | Q1      | `26.186.136.11,14333` |
+| Máy 3 | Q7      | `26.10.141.36,14333` |
+| Máy 4 | Thủ Đức | `26.143.138.168,14333` |
 
-```text
-backend/
-```
+## 15.2. Named Instance `FASHION` (cổng `14333`) vs Default Instance (`1433`)
 
-Backend dùng để xây dựng API cho ứng dụng.
+- Mỗi máy chạy song song instance mặc định (`MSSQLSERVER`, cổng `1433`) và named instance **`FASHION`** (cổng TCP cố định **`14333`**).
+- **Cùng máy:** dùng `localhost\FASHION` (hoặc `localhost,14333`). Không gõ `localhost` trơn vì sẽ trỏ nhầm vào `1433`.
+- **Qua mạng (Linked Server / Replication / JDBC):** khuyến nghị **`<IP>,14333`**. Nếu dùng `<IP>\FASHION`, máy đích bắt buộc phải chạy dịch vụ **SQL Server Browser** và mở thêm **UDP `1434`** để hỏi cổng.
 
-Các chức năng chính:
+## 15.3. Cấu hình SQL Server, Agent, Share & MSDTC trên cả 4 máy
 
-```text
-Xem sản phẩm
-Xem tồn kho
-Quản lý khách hàng
-Bán hàng
-Xem hóa đơn
-Giám sát trạng thái site (linked server + Merge Replication)
-```
-
-API giám sát phân tán (trang `/admin/sites`):
-
-```text
-GET  /api/sites                  Danh sách Central + các site: online/offline/latency
-GET  /api/sites/summary          Tóm tắt cho Topbar (Admin/Manager/Staff, lọc theo branchId)
-GET  /api/sites/sync-log         Nhật ký các phiên Merge Agent gần đây
-POST /api/sites/{siteId}/ping    Kiểm tra linked server, trả độ trễ
-POST /api/sites/{siteId}/sync    Khởi động Merge Agent (Central) hoặc chạy SP đồng bộ (site)
-```
-
-Backend không cần quá phức tạp vì trọng tâm của đồ án là **Cơ sở dữ liệu phân tán**.
+1. **Edition:** Dùng **SQL Server Developer hoặc Standard** — **không dùng Express** (bản Express không có SQL Server Agent và không làm được Publisher/Distributor).
+2. **TCP/IP (`FASHION`):** Trong *SQL Server Configuration Manager → Protocols for FASHION → TCP/IP → IPAll*, xóa trắng `TCP Dynamic Ports`, đặt `TCP Port = 14333`, rồi restart service `SQL Server (FASHION)`.
+3. **Mixed Authentication:** Bật *SQL Server and Windows Authentication mode* + bật login `sa`, restart service.
+4. **SQL Server Agent (`SQLAgent$FASHION`):** Bật `Start` và đặt `Automatic` (bắt buộc để chạy Snapshot Agent & Merge Agent).
+5. **Firewall & Snapshot Share:**
+   - Mở inbound **TCP `14333`** trên cả 4 máy (`Test-NetConnection <IP> -Port 14333` → `TcpTestSucceeded : True`).
+   - Trên Central tạo và share thư mục snapshot: `D:\ReplData` → `\\<IP_CENTRAL>\REPLDATA` (SMB port `445`; nếu Radmin VPN đang ở profile Public thì chuyển sang **Private** để không bị chặn File Sharing).
+6. **MSDTC (cho 2PC):** Bật *Network DTC Access* (`Allow Inbound`, `Allow Outbound`) trong `dcomcnfg`, mở firewall cho MSDTC (TCP `135` + RPC) và restart service `msdtc`.
 
 ---
 
-# 15. Cấu trúc Frontend
+# 16. Quy ước & Tạo Linked Server
 
-```text
-frontend/
-```
+Toàn bộ project cố định 4 tên Linked Server (tránh dùng `MAY1`..`MAY4`):
 
-Frontend chỉ cần các màn hình cơ bản:
+- Tại **Central** tạo 3 Linked Server: `SITE_Q1`, `SITE_Q7`, `SITE_THUDUC` (trỏ `Fashion_Store`, cổng `14333`).
+- Tại **mỗi Site** tạo 1 Linked Server: `CENTRAL` (trỏ `Fashion_Central`, cổng `14333`).
 
-```text
-Sản phẩm
-Tồn kho
-Khách hàng
-Bán hàng
-Hóa đơn
-```
-
----
-
-# 16. Thư mục docs
-
-```text
-docs/
-```
-
-Chứa:
-
-```text
-ERD
-Sơ đồ kiến trúc 4 máy
-Sơ đồ phân mảnh
-Sơ đồ replication
-Ảnh Linked Server
-Ảnh ping giữa các máy
-Ảnh test bán hàng
-Ảnh tồn kho trước/sau
-Ảnh truy vấn phân tán
-```
-
----
-
-# 17. Phần mềm cần cài
-
-Mỗi máy cần:
-
-```text
-SQL Server
-SQL Server Management Studio
-Microsoft OLE DB Driver for SQL Server
-Radmin VPN
-Git
-```
-
-Máy làm frontend/backend cài thêm công nghệ tương ứng.
-
----
-
-# 18. Clone Repository
-
-```bash
-git clone https://github.com/<username>/fashion-store-distributed-system.git
-```
-
-Sau đó:
-
-```bash
-cd fashion-store-distributed-system
-```
-
----
-
-# 19. Kết nối Radmin VPN
-
-Cả 4 máy phải tham gia cùng một mạng Radmin VPN.
-
-Ví dụ:
-
-| Máy   | Vai trò | Radmin IP       |
-| ----- | ------- | --------------- |
-| Máy 1 | Central | `26.13.244.22`  |
-| Máy 2 | Q1      | `26.186.136.11` |
-| Máy 3 | Q7      | `26.10.141.36`  |
-| Máy 4 | Thủ Đức | `26.143.138.168` |
-
-Ví dụ (Radmin VPN):
-
-```text
-Central   → 26.13.244.22
-Q1        → 26.186.136.11
-Q7        → 26.10.141.36
-Thủ Đức   → 26.143.138.168
-```
-
-Kết nối qua mạng dùng dạng `<IP>,14333` (named instance `FASHION`, cổng cố định 14333).
-
----
-
-# 20. Kiểm tra kết nối giữa các máy
-
-Ví dụ từ Q7 kiểm tra Central:
-
-```powershell
-ping <IP_CENTRAL>
-```
-
-Nếu ping thành công thì tiếp tục kiểm tra SQL Server.
-
----
-
-# 21. Cấu hình TCP/IP SQL Server
-
-Trên cả 4 máy:
-
-```text
-SQL Server Configuration Manager
-```
-
-Đi tới:
-
-```text
-SQL Server Network Configuration
-→ Protocols for MSSQLSERVER
-→ TCP/IP
-```
-
-Chọn:
-
-```text
-Enabled
-```
-
-Sau đó:
-
-```text
-TCP/IP
-→ Properties
-→ IP Addresses
-→ IPAll
-```
-
-Thiết lập:
-
-```text
-TCP Dynamic Ports: để trống
-
-TCP Port:
-1433
-```
-
-Restart SQL Server sau khi cấu hình.
-
----
-
-# 22. Mở Firewall Port 1433
-
-Trên Windows:
-
-```text
-Windows Defender Firewall
-→ Advanced Settings
-→ Inbound Rules
-→ New Rule
-→ Port
-→ TCP
-→ 1433
-→ Allow the connection
-```
-
----
-
-# 23. Kiểm tra port
-
-Từ máy khác:
-
-```powershell
-Test-NetConnection <IP_SERVER> -Port 1433
-```
-
-Kết quả cần có:
-
-```text
-TcpTestSucceeded : True
-```
-
----
-
-# 24. Quy ước Linked Server
-
-Toàn bộ project sử dụng các tên:
-
-```text
-CENTRAL
-SITE_Q1
-SITE_Q7
-SITE_THUDUC
-```
-
-Không sử dụng:
-
-```text
-MAY1
-MAY2
-MAY3
-MAY4
-```
-
-để tránh khó hiểu khi đọc SQL.
-
----
-
-# 25. Linked Server tại Central
-
-Central tạo 3 Linked Server:
-
-```text
-SITE_Q1
-SITE_Q7
-SITE_THUDUC
-```
-
-Mô hình:
-
-```text
-Fashion_Central
-     │
-     ├──── SITE_Q1
-     ├──── SITE_Q7
-     └──── SITE_THUDUC
-```
-
-Ví dụ tạo `SITE_Q7`:
+Ví dụ cấu hình bằng T-SQL (script đầy đủ nằm trong `database/linked-servers.sql`, dùng provider `MSOLEDBSQL`, `rpc out = true`, login `distributed_user`):
 
 ```sql
 USE master;
@@ -870,384 +434,102 @@ EXEC master.dbo.sp_addlinkedserver
     @server     = N'SITE_Q7',
     @srvproduct = N'',
     @provider   = N'MSOLEDBSQL',
-    @provstr    = N'Encrypt=Optional;TrustServerCertificate=Yes',
-    @datasrc    = N'<IP_Q7>,1433';
-GO
-```
+    @datasrc    = N'<IP_Q7>,14333',
+    @catalog    = N'Fashion_Store',
+    @provstr    = N'TrustServerCertificate=yes;';
 
-Thiết lập login:
-
-```sql
 EXEC master.dbo.sp_addlinkedsrvlogin
-    @rmtsrvname = N'SITE_Q7',
-    @useself = N'False',
-    @locallogin = NULL,
-    @rmtuser = N'<SQL_USER>',
-    @rmtpassword = N'<SQL_PASSWORD>';
+    @rmtsrvname  = N'SITE_Q7',
+    @useself     = N'FALSE',
+    @locallogin  = NULL,
+    @rmtuser     = N'distributed_user',
+    @rmtpassword = N'<DISTRIBUTED_PASSWORD>';
+
+EXEC master.dbo.sp_serveroption @server = N'SITE_Q7', @optname = N'rpc out', @optvalue = N'true';
 GO
 ```
 
----
-
-# 26. Linked Server tại các Site
-
-Mỗi Site chỉ cần tạo Linked Server:
-
-```text
-CENTRAL
-```
-
-Ví dụ Q7:
-
-```text
-Fashion_Q7
-     │
-     └──── CENTRAL
-```
-
-Ví dụ:
+## Test Linked Server & Truy vấn phân tán toàn hệ thống
 
 ```sql
-USE master;
-GO
-
-EXEC master.dbo.sp_addlinkedserver
-    @server     = N'CENTRAL',
-    @srvproduct = N'',
-    @provider   = N'MSOLEDBSQL',
-    @provstr    = N'Encrypt=Optional;TrustServerCertificate=Yes',
-    @datasrc    = N'<IP_CENTRAL>,1433';
-GO
-```
-
----
-
-# 27. Test Linked Server
-
-Tại Central:
-
-```sql
+-- Kiểm tra kết nối từ Central
 EXEC sp_testlinkedserver N'SITE_Q1';
 EXEC sp_testlinkedserver N'SITE_Q7';
 EXEC sp_testlinkedserver N'SITE_THUDUC';
-```
 
-Ví dụ truy vấn Q7:
-
-```sql
-SELECT *
-FROM SITE_Q7.Fashion_Q7.dbo.TonKho;
-```
-
----
-
-# 28. Central truy vấn dữ liệu toàn hệ thống
-
-Ví dụ xem tồn kho cả 3 chi nhánh:
-
-```sql
-SELECT 'Q1' AS Site, *
-FROM SITE_Q1.Fashion_Q1.dbo.TonKho
-
+-- Truy vấn phân tán 4 phần gom tồn kho từ 3 site
+SELECT 'Q1' AS Site, * FROM SITE_Q1.Fashion_Store.dbo.TonKho
 UNION ALL
-
-SELECT 'Q7' AS Site, *
-FROM SITE_Q7.Fashion_Q7.dbo.TonKho
-
+SELECT 'Q7' AS Site, * FROM SITE_Q7.Fashion_Store.dbo.TonKho
 UNION ALL
-
-SELECT 'THUDUC' AS Site, *
-FROM SITE_THUDUC.Fashion_ThuDuc.dbo.TonKho;
-```
-
-Đây là truy vấn phân tán.
-
-Không cần copy `TonKho` của 3 chi nhánh về chung một bảng.
-
----
-
-# 29. Thứ tự Setup Project
-
-## Bước 1
-
-Clone repository.
-
-```text
-Git Clone
-```
-
-## Bước 2
-
-Cài:
-
-```text
-SQL Server
-SSMS
-Radmin VPN
-Git
-```
-
-## Bước 3
-
-4 máy kết nối cùng mạng Radmin VPN.
-
-## Bước 4
-
-Bật SQL Server TCP/IP.
-
-## Bước 5
-
-Mở port:
-
-```text
-1433
-```
-
-## Bước 6
-
-Restore database tương ứng.
-
-```text
-Máy 1 → Fashion_Central
-Máy 2 → Fashion_Q1
-Máy 3 → Fashion_Q7
-Máy 4 → Fashion_ThuDuc
-```
-
-## Bước 7
-
-Kiểm tra database và dữ liệu.
-
-## Bước 8
-
-Chạy file SQL tương ứng:
-
-```text
-Máy 1 → database/Fashion_Central.sql
-
-Máy 2, 3, 4 → database/sites/Fashion_Store.sql  (mở đúng khối CN1 / CN2 / CN3)
-```
-
-## Bước 9
-
-Chạy:
-
-```text
-database/common.sql
-```
-
-nếu cần các Stored Procedure dùng chung. **File này chưa tồn tại** — xem `docs/PROJECT_STATUS.md` P1-01.
-
-## Bước 10
-
-Test Linked Server.
-
-## Bước 11
-
-Test nghiệp vụ bán hàng.
-
-## Bước 12
-
-Test replication khách hàng.
-
-## Bước 13
-
-Test khi ngắt kết nối Central.
-
----
-
-# 30. Trạng thái database hiện tại
-
-Trong repo đã có bộ script đầy đủ cho 4 database:
-
-```text
-Fashion_Central.sql        -> Fashion_Central  (+ distributed_user, trigger, view)
-sites/Fashion_Store.sql    -> Fashion_Store    (+ distributed_user, trigger) trên cả 3 site
-linked-servers.sql         -> SITE_Q1 / SITE_Q7 / SITE_THUDUC / CENTRAL
-central-procs.sql          -> procedure phân tán (tên 4 phần)
-sites/site-procs.sql       -> procedure kéo/đẩy dữ liệu tại site
-replication.sql            -> Distributor + 3 Merge publications + push subscriptions
-seed.sql                   -> dữ liệu mẫu
-```
-
-> 3 file cũ `Fashion_Q1.sql` / `Fashion_Q7.sql` / `Fashion_TD.sql` đã bị xóa: chúng là dump
-> SSMS (UTF-16, đường dẫn cứng) và mâu thuẫn với quy tắc "3 site dùng chung `Fashion_Store`".
-
-**Dữ liệu mẫu:** `seed.sql` tạo 100 sản phẩm, 300 dòng tồn kho cho CN1/CN2/CN3, 15 khách
-hàng, 10 nhân viên, 7 hóa đơn. Chạy sau `Fashion_Central.sql`.
-
-**Đã có:** linked server, publication/subscription (`replication.sql`), trigger,
-`SyncQueue` (mục 8 của `docs/setup.md`), `seed.sql`.
-
-Do đó các thành viên **không tự ý tạo database mới hoặc thay đổi cấu trúc bảng**.
-
-Nếu cần thay đổi phải thống nhất với nhóm trước. Trạng thái chi tiết: `docs/PROJECT_STATUS.md`.
-
----
-
-# 31. Nguyên tắc làm việc
-
-Không tự ý thay đổi:
-
-```text
-Tên database
-Tên bảng
-Tên column
-Primary Key
-Foreign Key
-Mã chi nhánh
-Tên Linked Server
-```
-
-> **Quy tắc trong suốt (transparency):** tên CSDL ở các Subscriber phải **giống nhau** và tên
-> Linked Server phải **thống nhất theo quy ước** (`SITE_Q1`, `SITE_Q7`, `SITE_THUDUC`, `CENTRAL`).
-> Nhờ đó một stored procedure viết một lần chạy được ở mọi site mà không phải sửa đường dẫn.
-> Hiện 3 site còn dùng 3 tên khác nhau (`Fashion_Q1`, `Fashion_Q7`, `Fashion_TD`) — xem
-> `docs/setup.md` mục 0.2 để chốt trước khi triển khai.
-
-Nếu cần sửa:
-
-```text
-Thống nhất với nhóm
-       ↓
-Sửa SQL
-       ↓
-Test
-       ↓
-Commit lên Git
-       ↓
-Thành viên khác Pull
+SELECT 'TD' AS Site, * FROM SITE_THUDUC.Fashion_Store.dbo.TonKho;
 ```
 
 ---
 
-# 32. Không commit thông tin nhạy cảm
+# 17. Thứ tự Setup Database phân tán
 
-Không đưa lên Git:
+Mọi lệnh `sqlcmd` phải đứng trong thư mục `database/` và thêm `-f 65001` (UTF-8):
 
-```text
-SQL Server password
-sa password
-Radmin VPN password
-Private key
-.env
+```powershell
+cd database
+sqlcmd -S localhost\FASHION -E -i <ten_file.sql> -b -f 65001
 ```
 
-Trong file SQL nên để:
+| Bước | Script | Chạy trên | Lưu ý phân tán |
+| :---: | --- | --- | --- |
+| 1 | `linked-servers.sql` | Central (`Role="central"`) & 3 Site (`Role="site"`) | Tạo trước để các SP tên 4 phần biên dịch được |
+| 2 | `Fashion_Central.sql` | Central | Tạo `Fashion_Central`, `:r common.sql`, trigger guard, views |
+| 3 | `sites\Fashion_Store.sql` | 3 Site (mở đúng 1 khối `CN1`/`CN2`/`CN3`) | Tạo `Fashion_Store`, `:r common.sql`, trigger chi nhánh & chỉ đọc |
+| 4 | `central-procs.sql` | Central | Tạo 5 SP phân tán (gồm `sp_ChuyenKho_PhanTan` 2PC) |
+| 5 | `sites\site-procs.sql` | 3 Site (sửa `:setvar SiteBranch`) | Tạo 3 SP đồng bộ thủ công tới `CENTRAL` |
+| 6 | `seed.sql` | Central | Nạp 100 SP, 300 tồn kho, 15 KH, 10 NV/TK, 7 HĐ mẫu |
+| 7 | `replication.sql` | Central | Cấu hình Distributor, 3 Merge Publications, Push Subscriptions & Snapshot |
 
-```text
-<IP_CENTRAL>
-<IP_Q1>
-<IP_Q7>
-<IP_THUDUC>
-
-<SQL_USER>
-<SQL_PASSWORD>
-```
-
-Sau khi clone, từng thành viên tự điền thông tin máy mình.
+> **Kết nối ứng dụng Backend/Frontend với node phân tán:** Mỗi máy trỏ Spring Boot vào SQL Server cục bộ cổng `14333` (`Fashion_Central` trên Central hoặc `Fashion_Store` trên Site). Trên giao diện (`/admin/sites`) và API (`SiteController`: `/api/sites`, `/api/sites/{siteId}/ping`, `/api/sites/{siteId}/sync`, `/api/sites/sync-log`) có sẵn công cụ kiểm tra độ trễ Linked Server và theo dõi trạng thái Merge Agent.
 
 ---
 
-# 33. Thành viên phụ trách
+# 18. Nguyên tắc làm việc & Bảo mật Git
 
-| Thành viên   | Máy   | Phụ trách         |
-| ------------ | ----- | ----------------- |
-| Thành viên 1 | Máy 1 | Central           |
-| Thành viên 2 | Máy 2 | Store A – Quận 1  |
-| Thành viên 3 | Máy 3 | Store B – Quận 7  |
-| Thành viên 4 | Máy 4 | Store C – Thủ Đức |
+Không tự ý thay đổi ở từng máy lẻ (phá vỡ tính trong suốt và đồng bộ schema của Merge Replication):
 
----
+- Tên database (`Fashion_Central`, `Fashion_Store`)
+- Tên bảng, tên cột (đặc biệt `rowguid`, `LastModified`), Primary Key, Foreign Key
+- Mã chi nhánh (`CN0`, `CN1`, `CN2`, `CN3`) và Tên Linked Server (`CENTRAL`, `SITE_Q1`, `SITE_Q7`, `SITE_THUDUC`)
 
-# 34. Nội dung cần demo
-
-Project cần demo được tối thiểu:
-
-```text
-1. 4 máy kết nối với nhau
-
-2. Central truy cập được 3 Site
-
-3. Tồn kho phân mảnh theo chi nhánh
-
-4. Hóa đơn phân mảnh theo chi nhánh
-
-5. ChiTietHoaDon đi theo HoaDon
-
-6. KhachHang replication giữa các Site
-
-7. Bán hàng tại một Site
-
-8. Sau bán hàng tồn kho tại Site đó giảm
-
-9. Central xem được dữ liệu toàn hệ thống
-
-10. Khi mất Central, Site vẫn thực hiện nghiệp vụ cục bộ
-```
+**Không commit lên Git:** mật khẩu `sa`, mật khẩu `distributed_user` thật, mật khẩu Radmin VPN, `JWT_SIGNER_KEY`, `.env`, `application.properties`. Trong các file cấu hình mẫu, giữ placeholder hoặc kiểm tra `git diff` trước khi push.
 
 ---
 
-# 35. Luồng demo đề xuất
+# 19. Nội dung & Luồng demo phân tán đề xuất
 
-Ví dụ demo tại Quận 7:
+Tối thiểu phải chứng minh đủ **10 tiêu chí** (chi tiết lệnh kiểm tra xem `docs/setup.md` mục 9):
 
-```text
-Kiểm tra SP001 tồn = 10
-        ↓
-Tạo đơn mua 2 SP001
-        ↓
-Tạo HoaDon
-        ↓
-Tạo ChiTietHoaDon
-        ↓
-TonKho SP001 = 8
-        ↓
-Central truy vấn Q7
-        ↓
-Thấy hóa đơn mới
-```
+1. 4 máy kết nối Radmin VPN thông suốt qua cổng `14333`.
+2. Central truy vấn được cả 3 Site qua Linked Server (`SITE_Q1`, `SITE_Q7`, `SITE_THUDUC`).
+3. `TonKho` phân mảnh ngang theo chi nhánh (`CN1` / `CN2` / `CN3`).
+4. `HoaDon` phân mảnh ngang theo chi nhánh.
+5. `ChiTietHoaDon` (và `TaiKhoan`) phân mảnh dẫn xuất theo bảng cha.
+6. `KhachHang` replication 2 chiều giữa các Site.
+7. Bán hàng cục bộ tại một Site → tồn kho tại Site đó giảm (khóa `SERIALIZABLE` / `UPDLOCK`).
+8. Central xem được dữ liệu toàn hệ thống (`UNION ALL` và view tổng hợp).
+9. Giao dịch chuyển kho liên site bằng **2PC** (`sp_ChuyenKho_PhanTan`): commit cùng đổi, lỗi cùng rollback.
+10. Ngắt kết nối Central → Site vẫn bán hàng và trừ tồn kho cục bộ → kết nối lại → Merge Agent tự đồng bộ bù.
 
-Sau đó demo khách hàng:
+Luồng demo gợi ý tại Quận 7 (`CN2`):
 
 ```text
-Tạo KH001 tại Q7
-        ↓
-Đồng bộ lên Central
-        ↓
-Q1 / Thủ Đức nhận KH001
-```
+1. Bán hàng & tồn kho:
+   SP001 tại Q7 tồn = 10 → bán 2 → tạo HoaDon + ChiTietHoaDon → TonKho Q7 còn 8
+   → Merge Agent đẩy về Central thấy hóa đơn mới (Q1 & Thủ Đức không thấy)
 
-Sau đó có thể ngắt Central:
+2. Replication 2 chiều KhachHang:
+   Tạo KH mới tại Q7 → Merge Agent đẩy lên Central → Q1 & Thủ Đức nhận được KH mới
 
-```text
-Ngắt kết nối Central
-        ↓
-Q7 vẫn bán hàng
-        ↓
-TonKho Q7 vẫn cập nhật
-        ↓
-Kết nối Central lại
-        ↓
-Tiếp tục đồng bộ dữ liệu cần thiết
-```
+3. Distributed Transaction (2PC):
+   Chạy sp_ChuyenKho_PhanTan chuyển 5 SP001 từ Q1 → Q7 (test cả trường hợp ROLLBACK)
 
----
-
-# 36. Repository
-
-```text
-fashion-store-distributed-system
-```
-
-Đề tài:
-
-```text
-Đề tài 4 – Quản lý chuỗi cửa hàng thời trang
-```
-
-Môn học:
-
-```text
-Cơ sở dữ liệu phân tán
+4. Hoạt động Offline:
+   Ngắt kết nối Central → Q7 vẫn bán hàng, cập nhật TonKho → bật Central lại → tự đồng bộ bù
 ```
