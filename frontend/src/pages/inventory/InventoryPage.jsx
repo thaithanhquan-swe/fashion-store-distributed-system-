@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Boxes,
   PackagePlus,
   PackageX,
+  RefreshCw,
   TrendingDown,
   Warehouse,
 } from 'lucide-react'
@@ -24,6 +27,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { BRANCHES } from '../../config/branches'
 import { formatDateTime, formatMoney, STOCK_STATUS, STOCK_STATUS_LABEL } from '../../utils/format'
 import * as inventoryService from '../../services/inventoryService'
+import { SITES_SYNCED_EVENT } from '../../services/siteService'
 
 // Tồn kho dùng chung cho staff, manager và admin.
 // Staff và manager chỉ thấy chi nhánh của mình, admin xem toàn chuỗi.
@@ -46,6 +50,7 @@ const buildKey = (branch, search, status, version) => `${branch ?? 'all'}|${sear
 
 export default function InventoryPage() {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const isAdmin = user.role === 'admin'
   const isManager = user.role === 'manager'
 
@@ -105,6 +110,16 @@ export default function InventoryPage() {
       alive = false
     }
   }, [isAdmin, scopeBranch, search, stockFilter, reload])
+
+  useEffect(() => {
+    const refresh = () => setReload((v) => v + 1)
+    window.addEventListener(SITES_SYNCED_EVENT, refresh)
+    const timer = isAdmin ? setInterval(refresh, 20000) : null
+    return () => {
+      window.removeEventListener(SITES_SYNCED_EVENT, refresh)
+      if (timer) clearInterval(timer)
+    }
+  }, [isAdmin])
 
   const branchOptions = useMemo(
     () =>
@@ -221,11 +236,21 @@ export default function InventoryPage() {
               : `Tồn kho tại ${BRANCHES.find((b) => b.id === user.branchId)?.name ?? 'chi nhánh của bạn'}.`}
           </p>
         </div>
-        {isManager && (
-          <Button icon={PackagePlus} onClick={openStockIn}>
-            Nhập kho
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" icon={RefreshCw} onClick={() => setReload((v) => v + 1)}>
+            Làm mới
           </Button>
-        )}
+          {isAdmin && (
+            <Button icon={ArrowLeftRight} onClick={() => navigate('/admin/sites?tab=transfer')}>
+              Chuyển kho 2PC
+            </Button>
+          )}
+          {isManager && (
+            <Button icon={PackagePlus} onClick={openStockIn}>
+              Nhập kho
+            </Button>
+          )}
+        </div>
       </div>
 
       {isAdmin && (
