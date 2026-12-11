@@ -29,7 +29,7 @@ Hướng dẫn này triển khai:
 | 1 | Central | `Fashion_Central` | — | `26.13.244.22` | Cổng 8080 |
 | 2 | Store A – Quận 1 | `Fashion_Store` | `CN1` | `26.186.136.11` | Cổng 8080 |
 | 3 | Store B – Quận 7 | `Fashion_Store` | `CN2` | `26.10.141.36` | Cổng 8080 |
-| 4 | Store C – Thủ Đức | `Fashion_Store` | `CN3` | `26.143.138.168` | Cổng 8080 |
+| 4 | Store C – Thủ Đức | `Fashion_Store` | `CN3` | `26.132.58.176` | Cổng 8080 |
 
 > **Instance SQL Server dùng chung cho cả 4 máy:** named instance **`FASHION`**, cổng TCP
 > cố định **`14333`**. Kết nối nội bộ: `localhost\FASHION` (hoặc `localhost,14333`).
@@ -422,7 +422,7 @@ Từ Central:
 ```powershell
 Test-NetConnection 26.186.136.11 -Port 14333
 Test-NetConnection 26.10.141.36 -Port 14333
-Test-NetConnection 26.143.138.168 -Port 14333
+Test-NetConnection 26.132.58.176 -Port 14333
 ```
 
 Từ từng site:
@@ -774,7 +774,7 @@ Trên Central:
 5. Chọn **Run the snapshot agent immediately**.
 6. Finish.
 
-Lặp lại cho `Pub_Fashion_Store_Q7` → `26.10.141.36,14333`, `Pub_Fashion_Store_ThuDuc` → `26.143.138.168,14333`.
+Lặp lại cho `Pub_Fashion_Store_Q7` → `26.10.141.36,14333`, `Pub_Fashion_Store_ThuDuc` → `26.132.58.176,14333`.
 
 > **Bắt buộc với named instance:** tên Subscriber phải kèm cổng — `26.186.136.11,14333`
 > (không phải `26.186.136.11` trơn). Nếu SSMS/Wizard không cho nhập cổng, thêm subscriber
@@ -1001,7 +1001,7 @@ EXEC sp_addlinkedserver
     @server     = N'SITE_THUDUC',
     @srvproduct = N'',
     @provider   = N'MSOLEDBSQL',
-    @datasrc    = N'26.143.138.168,14333',
+    @datasrc    = N'26.132.58.176,14333',
     @provstr    = N'Encrypt=Optional;TrustServerCertificate=Yes';
 GO
 EXEC sp_addlinkedsrvlogin
@@ -1523,6 +1523,36 @@ SELECT 'TD', * FROM SITE_THUDUC.[Fashion_Store].dbo.TonKho;
 
 > Nếu bước 2 **không** bán được thì nguyên nhân thường là: site đang chạy mô hình A (Central là
 > nguồn ghi), hoặc trigger đang ghi trực tiếp qua linked server `CENTRAL` (mục 8.2 bản cũ).
+
+### 9.6. Kiểm tra 4 stored procedure phân tán (PDF mục 7–10)
+
+File `database/distributed-sp.sql` tạo 4 procedure và bảo đảm **cùng một câu lệnh chạy giống
+nhau trên cả 4 máy** (tính trong suốt):
+
+| Procedure | PDF | Việc |
+| --- | --- | --- |
+| `sp_DanhSachHoaDon_ToanBo` | mục 7 | `UNION` hóa đơn của cả 3 site |
+| `sp_TimHoaDon @MaHoaDon` | mục 8 | tìm local → Q1 → Q7 → Thủ Đức |
+| `sp_CapNhatHoaDon @MaHoaDon, @TrangThai` | mục 9 | sửa đúng site đang giữ |
+| `sp_XoaHoaDon @MaHoaDon` | mục 10 | xóa chi tiết rồi xóa hóa đơn |
+
+Chạy trên **từng máy** (đứng tại thư mục `database/`):
+
+```powershell
+# Central
+sqlcmd -S localhost\FASHION -E -i distributed-sp.sql -b -f 6500 -v ThisNode="CENTRAL" LocalDB="Fashion_Central"
+# Mỗi site
+sqlcmd -S localhost\FASHION -E -i distributed-sp.sql -b -f 6500 -v ThisNode="Q1" LocalDB="Fashion_Store"
+```
+
+Script sẽ tạo `SITE_Q1`, `SITE_Q7`, `SITE_THUDUC` trên mọi máy (kể cả link trỏ về chính máy),
+vì SQL Server kiểm tra tên 4 phần ngay khi `CREATE PROCEDURE`. Sau đó gọi thử ở Central và ở
+một site — kết quả phải **giống nhau**:
+
+```sql
+EXEC dbo.sp_DanhSachHoaDon_ToanBo;
+EXEC dbo.sp_TimHoaDon @MaHoaDon = N'CN1-HD001';
+```
 
 ---
 
