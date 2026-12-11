@@ -1,11 +1,12 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CircleOff, Plus } from 'lucide-react'
+import { CircleOff, Plus, RefreshCw } from 'lucide-react'
 import { Badge, Button, DataTable, EmptyState, SearchBar, Select, Spinner } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatDate } from '../../utils/format'
 import { listCustomers } from '../../services/customerService'
+import { SITES_SYNCED_EVENT } from '../../services/siteService'
 import CustomerFormModal from './CustomerFormModal'
 
 // Danh sách khách hàng dùng chung cho cả 3 vai trò (khách hàng dùng chung toàn chuỗi).
@@ -15,6 +16,12 @@ export default function CustomerListPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const { data, loading, error, reload } = useAsyncData(() => listCustomers(), [])
+
+  useEffect(() => {
+    const onSynced = () => reload()
+    window.addEventListener(SITES_SYNCED_EVENT, onSynced)
+    return () => window.removeEventListener(SITES_SYNCED_EVENT, onSynced)
+  }, [reload])
   const [keyword, setKeyword] = useState('')
   const [status, setStatus] = useState('')
   const [adding, setAdding] = useState(false)
@@ -53,9 +60,14 @@ export default function CustomerListPage() {
           <h1 className="font-display text-2xl font-bold text-ink">Khách hàng</h1>
           <p className="mt-1 text-sm text-ink/60">Khách hàng dùng chung toàn chuỗi.</p>
         </div>
-        <Button icon={Plus} onClick={() => setAdding(true)}>
-          Thêm khách hàng
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" icon={RefreshCw} onClick={reload}>
+            Làm mới
+          </Button>
+          <Button icon={Plus} onClick={() => setAdding(true)}>
+            Thêm khách hàng
+          </Button>
+        </div>
       </header>
 
       <SearchBar value={keyword} onChange={setKeyword} placeholder="Tìm theo tên, mã hoặc số điện thoại...">

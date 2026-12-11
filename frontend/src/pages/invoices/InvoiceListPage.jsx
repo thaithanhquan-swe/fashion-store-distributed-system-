@@ -1,12 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { CircleOff } from 'lucide-react'
+import { CircleOff, RefreshCw } from 'lucide-react'
 import { Badge, Button, DataTable, EmptyState, SearchBar, Select, Spinner } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatDateTime, formatMoney } from '../../utils/format'
 import { BRANCHES } from '../../config/branches'
 import { PAYMENT_LABEL, listInvoices } from '../../services/invoiceService'
+import { SITES_SYNCED_EVENT } from '../../services/siteService'
 
 // Danh sách hóa đơn: Staff/Manager xem hóa đơn chi nhánh mình, Admin xem toàn chuỗi và lọc theo chi nhánh.
 export default function InvoiceListPage() {
@@ -21,6 +22,17 @@ export default function InvoiceListPage() {
 
   const { data, loading, error, reload } = useAsyncData(() => listInvoices({ branchId, keyword, method }), [branchId, keyword, method])
 
+  // Tự động làm mới khi đồng bộ site xong hoặc định kỳ ở Central để thấy hóa đơn offline đồng bộ về mà không cần đăng nhập lại.
+  useEffect(() => {
+    const onSynced = () => reload()
+    window.addEventListener(SITES_SYNCED_EVENT, onSynced)
+    const timer = isAdmin ? setInterval(reload, 15000) : null
+    return () => {
+      window.removeEventListener(SITES_SYNCED_EVENT, onSynced)
+      if (timer) clearInterval(timer)
+    }
+  }, [isAdmin, reload])
+
   const columns = [
     { key: 'invoiceId', header: 'Mã hóa đơn', render: (i) => ( <div className="flex items-center gap-2"> <span className="font-semibold">{i.invoiceId}</span> {i.status === 'DA_HUY' && <Badge tone="bad">Đã hủy</Badge>} </div> )},
     { key: 'createdAt', header: 'Thời gian', render: (i) => <span className="whitespace-nowrap">{formatDateTime(i.createdAt)}</span> },
@@ -33,9 +45,14 @@ export default function InvoiceListPage() {
 
   return (
     <div>
-      <header className="mb-6">
-        <h1 className="font-display text-2xl font-bold text-ink">Hóa đơn</h1>
-        <p className="mt-1 text-sm text-ink/60">{isAdmin ? 'Hóa đơn của toàn chuỗi.' : 'Hóa đơn bán ra tại chi nhánh của bạn.'}</p>
+      <header className="mb-6 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-ink">Hóa đơn</h1>
+          <p className="mt-1 text-sm text-ink/60">{isAdmin ? 'Hóa đơn của toàn chuỗi.' : 'Hóa đơn bán ra tại chi nhánh của bạn.'}</p>
+        </div>
+        <Button variant="secondary" icon={RefreshCw} onClick={reload}>
+          Làm mới
+        </Button>
       </header>
 
       <SearchBar value={keyword} onChange={setKeyword} placeholder="Tìm theo mã hóa đơn hoặc tên khách...">

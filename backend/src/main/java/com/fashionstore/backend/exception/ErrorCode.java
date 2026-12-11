@@ -51,6 +51,12 @@ public enum ErrorCode {
     SITE_CANNOT_SYNC(1042, "Central là nơi nhận dữ liệu, không cần đồng bộ", HttpStatus.BAD_REQUEST),
     SITE_MONITORING_FAILED(1043, "Không đọc được dữ liệu giám sát site", HttpStatus.INTERNAL_SERVER_ERROR),
     CENTRAL_UNREACHABLE(1044, "Không kết nối được Central", HttpStatus.SERVICE_UNAVAILABLE),
+    DISTRIBUTED_CENTRAL_ONLY(1045, "Thao tác phân tán này chỉ thực hiện được trên máy Central", HttpStatus.BAD_REQUEST),
+    TRANSFER_SAME_BRANCH(1046, "Chi nhánh nguồn và chi nhánh đích không được trùng nhau", HttpStatus.BAD_REQUEST),
+    TRANSFER_INSUFFICIENT_STOCK(1047, "Chi nhánh nguồn không đủ tồn kho để chuyển", HttpStatus.CONFLICT),
+    TRANSFER_TARGET_MISSING(1048, "Chi nhánh đích chưa có dòng tồn kho cho sản phẩm này", HttpStatus.NOT_FOUND),
+    DISTRIBUTED_TX_FAILED(1049, "Giao dịch phân tán (2PC/MSDTC) thất bại và đã hoàn tác", HttpStatus.BAD_GATEWAY),
+    CONCURRENCY_DEMO_FAILED(1050, "Không thể chạy mô phỏng tranh chấp dữ liệu", HttpStatus.INTERNAL_SERVER_ERROR),
     UNCATEGORIZED_EXCEPTION(9999, "Lỗi hệ thống", HttpStatus.INTERNAL_SERVER_ERROR);
 
     private final int code;

@@ -1,9 +1,10 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { CircleAlert, LogOut, Menu, RefreshCw, WifiOff } from 'lucide-react'
+import { CircleAlert, Clock, LogOut, Menu, RefreshCw, WifiOff } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
-import { getSiteSummary } from '../../services/siteService'
+import { SITES_SYNCED_EVENT, getSiteSummary } from '../../services/siteService'
+import { formatDateTimeSeconds, formatTimeSeconds } from '../../utils/format'
 import { getBranch } from '../../config/branches'
 import { ROLE_LABEL } from '../../config/nav'
 
@@ -51,6 +52,7 @@ export default function Topbar({ onMenu }) {
   const navigate = useNavigate()
   const branch = getBranch(user.branchId)
   const initial = user.name.trim().split(' ').pop()[0]
+  const [syncNotice, setSyncNotice] = useState(null) // { ok, at, text }
 
   // Trạng thái đồng bộ: Admin xem toàn chuỗi, chi nhánh chỉ xét site của mình và Central. Tự làm mới 15 giây.
   const { data: sync, reload } = useAsyncData(() => getSiteSummary({ branchId: user.branchId }), [user.branchId])
@@ -58,9 +60,30 @@ export default function Topbar({ onMenu }) {
     const t = setInterval(reload, 15000)
     return () => clearInterval(t)
   }, [reload])
+
+  useEffect(() => {
+    const onSynced = (event) => {
+      const detail = event.detail
+      if (detail?.syncedAt) {
+        setSyncNotice({
+          ok: detail.failedSites === 0,
+          at: detail.syncedAt,
+          text:
+            detail.failedSites === 0
+              ? `Đồng bộ ${detail.succeededSites}/${detail.totalSites} site`
+              : `${detail.succeededSites}/${detail.totalSites} site OK`,
+        })
+      }
+      reload()
+    }
+    window.addEventListener(SITES_SYNCED_EVENT, onSynced)
+    return () => window.removeEventListener(SITES_SYNCED_EVENT, onSynced)
+  }, [reload])
+
   const isCentralHost = sync?.centralNode ?? !user.branchId
   const badge = badgeFor(sync, isCentralHost, branch)
   const BadgeIcon = badge.icon
+  const latestSyncAt = syncNotice?.at || sync?.lastSyncAt || null
 
   const handleLogout = () => {
     logout()
@@ -80,13 +103,28 @@ export default function Topbar({ onMenu }) {
 
       <div className="ml-auto flex items-center gap-3">
         {user.role === 'admin' ? (
-          <Link
-            to="/admin/sites"
-            title={sync?.pending ? `${sync.pending} thay đổi đang chờ đồng bộ` : 'Xem trạng thái kết nối các site'}
-            className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition hover:opacity-85 sm:inline-flex ${badge.cls}`}
-          >
-            <BadgeIcon size={12} /> {badge.text}
-          </Link>
+          <>
+            <Link
+              to="/admin/sites"
+              title={sync?.pending ? `${sync.pending} thay đổi đang chờ đồng bộ` : 'Xem trạng thái kết nối các site'}
+              className={`hidden items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition hover:opacity-85 sm:inline-flex ${badge.cls}`}
+            >
+              <BadgeIcon size={12} /> {badge.text}
+            </Link>
+
+            {latestSyncAt && (
+              <span
+                title={`Đồng bộ gần nhất: ${formatDateTimeSeconds(latestSyncAt)}${syncNotice?.text ? ` (${syncNotice.text})` : ''}`}
+                className={`hidden items-center gap-1 text-xs tabular-nums md:inline-flex ${
+                  syncNotice && !syncNotice.ok ? 'font-medium text-warn' : 'text-ink/60'
+                }`}
+              >
+                <Clock size={13} />
+                {syncNotice?.text ? `${syncNotice.text} · ` : 'Đồng bộ: '}
+                {formatTimeSeconds(latestSyncAt)}
+              </span>
+            )}
+          </>
         ) : (
           <span
             title={sync?.pending ? `${sync.pending} thay đổi đang chờ đồng bộ` : 'Không có thay đổi chờ đồng bộ'}

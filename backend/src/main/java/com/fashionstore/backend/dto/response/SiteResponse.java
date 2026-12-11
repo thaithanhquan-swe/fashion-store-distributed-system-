@@ -3,7 +3,7 @@ package com.fashionstore.backend.dto.response;
 import java.time.LocalDateTime;
 
 // Trạng thái một node trong hệ thống phân tán (Central hoặc một site chi nhánh).
-// latencyMs/pending/lastSyncAt có thể null khi máy hiện tại không đọc được
+// latencyMs/pending/lastSyncAt/autoSyncEnabled có thể null khi máy hiện tại không đọc được
 // số liệu replication (ví dụ backend đang chạy trên máy site).
 public record SiteResponse(
         String siteId,
@@ -14,5 +14,6 @@ public record SiteResponse(
         String status,
         Integer latencyMs,
         LocalDateTime lastSyncAt,
-        Integer pending) {
+        Integer pending,
+        Boolean autoSyncEnabled) {
 }

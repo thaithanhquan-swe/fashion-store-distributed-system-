@@ -6,14 +6,16 @@ import {
   CalendarDays,
   PackageX,
   Receipt,
+  RefreshCw,
   TrendingDown,
   Trophy,
   Users,
   Wallet,
 } from 'lucide-react'
-import { Badge, Card, Spinner, StatCard } from '../../components/ui'
+import { Badge, Button, Card, Spinner, StatCard } from '../../components/ui'
 import { formatMoney, STOCK_STATUS, STOCK_STATUS_LABEL } from '../../utils/format'
 import * as dashboardService from '../../services/dashboardService'
+import { SITES_SYNCED_EVENT } from '../../services/siteService'
 
 // Tổng quan Admin: doanh thu, tồn kho và xếp hạng trên toàn chuỗi.
 
@@ -35,15 +37,16 @@ const HorizontalBar = ({ percent, tone = 'bg-accent' }) => (
 )
 
 export default function AdminDashboardPage() {
+  const [version, setVersion] = useState(0)
   const [result, setResult] = useState({ key: '', data: null, error: '' })
-  const requestKey = 'admin-dashboard-30'
-  const loading = result.key !== requestKey
+  const requestKey = `admin-dashboard-30|${version}`
+  const loading = result.key !== requestKey && !result.data
   const data = result.data
   const error = result.error
 
   useEffect(() => {
     let alive = true
-    const key = 'admin-dashboard-30'
+    const key = `admin-dashboard-30|${version}`
     dashboardService
       .getAdminDashboard({ days: 30 })
       .then((payload) => {
@@ -54,6 +57,16 @@ export default function AdminDashboardPage() {
       })
     return () => {
       alive = false
+    }
+  }, [version])
+
+  useEffect(() => {
+    const refresh = () => setVersion((v) => v + 1)
+    window.addEventListener(SITES_SYNCED_EVENT, refresh)
+    const timer = setInterval(refresh, 20000)
+    return () => {
+      window.removeEventListener(SITES_SYNCED_EVENT, refresh)
+      clearInterval(timer)
     }
   }, [])
 
@@ -101,8 +114,15 @@ export default function AdminDashboardPage() {
 
   return (
     <div>
-      <h1 className="font-display text-2xl font-bold text-ink">Tổng quan</h1>
-      <p className="mt-1 text-sm text-ink/60">Toàn bộ chuỗi cửa hàng, 30 ngày gần nhất.</p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-ink">Tổng quan</h1>
+          <p className="mt-1 text-sm text-ink/60">Toàn bộ chuỗi cửa hàng, 30 ngày gần nhất.</p>
+        </div>
+        <Button variant="secondary" icon={RefreshCw} onClick={() => setVersion((v) => v + 1)}>
+          Làm mới
+        </Button>
+      </header>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
