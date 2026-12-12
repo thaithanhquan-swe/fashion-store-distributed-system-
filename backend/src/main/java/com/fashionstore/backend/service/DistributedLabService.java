@@ -3,6 +3,10 @@ package com.fashionstore.backend.service;
 import com.fashionstore.backend.dto.request.ConcurrencyDemoRequest;
 import com.fashionstore.backend.dto.request.DistributedTransferRequest;
 import com.fashionstore.backend.dto.response.ConcurrencyDemoResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceActionResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceListResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceRow;
+import com.fashionstore.backend.dto.response.DistributedInvoiceSearchResponse;
 import com.fashionstore.backend.dto.response.DistributedTransferResponse;
 import com.fashionstore.backend.dto.response.FragmentationCheckResponse;
 import com.fashionstore.backend.dto.response.FragmentationCheckResponse.ProductStockAcrossSite;
@@ -21,9 +25,11 @@ import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -63,7 +69,10 @@ public class DistributedLabService {
             "CN2", BRANCH_TARGETS.get(1),
             "CN3", BRANCH_TARGETS.get(2));
 
+    static final Set<String> VALID_INVOICE_STATUSES = Set.of("DA_THANH_TOAN", "DA_HUY", "CHO_XU_LY");
+
     DataSource dataSource;
+    SiteService siteService;
 
     // ---------------------------------------------------------------- Merge Conflicts
 
@@ -250,10 +259,10 @@ public class DistributedLabService {
 
     private SiteFragmentSummary readCentralFragmentSummary(Connection connection) throws SQLException {
         String sql = "SELECT "
-                + "(SELECT COUNT(*) FROM dbo.TonKho) AS inv, "
-                + "(SELECT COUNT(*) FROM dbo.HoaDon) AS hd, "
-                + "(SELECT COUNT(*) FROM dbo.ChiTietHoaDon) AS ct, "
-                + "(SELECT COUNT(*) FROM dbo.NhanVien) AS nv, "
+                + "(SELECT COUNT(*) FROM dbo.TonKho WHERE MaChiNhanh IN ('CN1', 'CN2', 'CN3')) AS inv, "
+                + "(SELECT COUNT(*) FROM dbo.HoaDon WHERE MaChiNhanh IN ('CN1', 'CN2', 'CN3')) AS hd, "
+                + "(SELECT COUNT(*) FROM dbo.ChiTietHoaDon ct JOIN dbo.HoaDon h ON h.MaHoaDon = ct.MaHoaDon WHERE h.MaChiNhanh IN ('CN1', 'CN2', 'CN3')) AS ct, "
+                + "(SELECT COUNT(*) FROM dbo.NhanVien WHERE MaChiNhanh IN ('CN1', 'CN2', 'CN3')) AS nv, "
                 + "(SELECT COUNT(*) FROM dbo.KhachHang) AS kh, "
                 + "(SELECT COUNT(*) FROM dbo.SanPham) AS sp";
         try (Statement st = connection.createStatement();
@@ -289,7 +298,7 @@ public class DistributedLabService {
                 + "(SELECT COUNT(*) FROM " + prefix + "[SanPham]) AS sp";
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setQueryTimeout(3);
+            ps.setQueryTimeout(8);
             for (int i = 1; i <= 4; i++) {
                 ps.setString(i, target.branchId());
             }
@@ -320,7 +329,7 @@ public class DistributedLabService {
                 + "WHERE MaChiNhanh = ? AND MaSanPham = ?";
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setQueryTimeout(3);
+            ps.setQueryTimeout(8);
             ps.setString(1, target.branchId());
             ps.setString(2, productId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -416,15 +425,19 @@ public class DistributedLabService {
 
             Integer afterFrom = readRemoteStock(connection, fromTarget, productId);
             Integer afterTo = readRemoteStock(connection, toTarget, productId);
-            long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
             boolean rolledBack = request.simulateRollback();
+            boolean syncedCentral = !rolledBack && syncTransferredSites(fromTarget, toTarget);
+            long durationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt);
             String message = rolledBack
                     ? String.format("Đã thử 2PC cập nhật %s -> %s rồi ROLLBACK: tồn cả 2 site giữ nguyên (%d và %d).",
                             fromTarget.name(), toTarget.name(),
                             afterFrom == null ? beforeFrom : afterFrom,
                             afterTo == null ? beforeTo : afterTo)
-                    : String.format("Chuyển kho 2PC thành công %d %s từ %s sang %s (MSDTC Commit cả 2 site).",
-                            qty, productName == null ? productId : productName, fromTarget.name(), toTarget.name());
+                    : syncedCentral
+                            ? String.format("Chuyển kho 2PC thành công %d %s từ %s sang %s (MSDTC Commit & đã đồng bộ về Central).",
+                                    qty, productName == null ? productId : productName, fromTarget.name(), toTarget.name())
+                            : String.format("Chuyển kho 2PC thành công %d %s từ %s sang %s (MSDTC Commit; hãy bấm Đồng bộ để cập nhật lên Central).",
+                                    qty, productName == null ? productId : productName, fromTarget.name(), toTarget.name());
 
             return new DistributedTransferResponse(
                     !rolledBack,
@@ -447,6 +460,35 @@ public class DistributedLabService {
         } catch (SQLException exception) {
             log.error("Lỗi kết nối khi chuẩn bị chuyển kho 2PC", exception);
             throw new AppException(ErrorCode.SITE_MONITORING_FAILED);
+        }
+    }
+
+    private boolean syncTransferredSites(SiteBranchTarget fromTarget, SiteBranchTarget toTarget) {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Boolean> f1 = pool.submit(() -> syncOneSiteQuietly(fromTarget.siteId()));
+            Future<Boolean> f2 = pool.submit(() -> syncOneSiteQuietly(toTarget.siteId()));
+            boolean ok1 = Boolean.TRUE.equals(f1.get(35, TimeUnit.SECONDS));
+            boolean ok2 = Boolean.TRUE.equals(f2.get(35, TimeUnit.SECONDS));
+            return ok1 && ok2;
+        } catch (Exception exception) {
+            if (exception instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            log.warn("Đồng bộ về Central sau chuyển kho 2PC chưa hoàn tất: {}", exception.getMessage());
+            return false;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private boolean syncOneSiteQuietly(String siteId) {
+        try {
+            siteService.syncSite(siteId);
+            return true;
+        } catch (Exception exception) {
+            log.warn("Không đồng bộ tự động được {} sau chuyển kho 2PC: {}", siteId, exception.getMessage());
+            return false;
         }
     }
 
@@ -635,6 +677,351 @@ public class DistributedLabService {
         return null;
     }
 
+    // ---------------------------------------------------------------- Distributed Invoice SPs (distributed-sp.sql)
+
+    public DistributedInvoiceListResponse listDistributedInvoices() {
+        try (Connection connection = dataSource.getConnection()) {
+            requireCentral(connection);
+            Map<String, String> linkedHosts = readLinkedHosts(connection);
+            List<String> offlineSites = new ArrayList<>();
+            for (SiteBranchTarget target : BRANCH_TARGETS) {
+                if (!isTcpReachable(linkedHosts.get(target.siteId()))) {
+                    offlineSites.add(target.siteId());
+                }
+            }
+
+            boolean hasProc = procedureExists(connection, "sp_DanhSachHoaDon_ToanBo");
+            List<DistributedInvoiceRow> rows;
+            String methodUsed;
+
+            if (hasProc && offlineSites.isEmpty()) {
+                rows = execSpListInvoices(connection);
+                methodUsed = "EXEC dbo.sp_DanhSachHoaDon_ToanBo (UNION ALL)";
+            } else {
+                rows = queryInvoicesDirectlyPerOnlineSite(connection, linkedHosts, offlineSites);
+                methodUsed = hasProc
+                        ? "sp_DanhSachHoaDon_ToanBo (fallback các site online)"
+                        : "Truy vấn 4 phần UNION ALL (chưa cài sp_DanhSachHoaDon_ToanBo)";
+            }
+
+            return new DistributedInvoiceListResponse(LocalDateTime.now(), methodUsed, offlineSites, rows);
+        } catch (AppException exception) {
+            throw exception;
+        } catch (SQLException exception) {
+            log.error("Truy vấn danh sách hóa đơn phân tán thất bại", exception);
+            throw new AppException(ErrorCode.SITE_MONITORING_FAILED);
+        }
+    }
+
+    public DistributedInvoiceSearchResponse searchDistributedInvoice(String rawInvoiceId) {
+        String invoiceId = rawInvoiceId == null ? "" : rawInvoiceId.trim();
+        if (invoiceId.isEmpty()) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        try (Connection connection = dataSource.getConnection()) {
+            requireCentral(connection);
+            boolean hasProc = procedureExists(connection, "sp_TimHoaDon");
+            DistributedInvoiceRow found = null;
+            String methodUsed;
+
+            if (hasProc) {
+                methodUsed = "EXEC dbo.sp_TimHoaDon @MaHoaDon";
+                try (PreparedStatement ps = connection.prepareStatement("EXEC dbo.sp_TimHoaDon @MaHoaDon = ?")) {
+                    ps.setQueryTimeout(12);
+                    ps.setString(1, invoiceId);
+                    boolean hasResult = ps.execute();
+                    while (!hasResult && ps.getUpdateCount() != -1) {
+                        hasResult = ps.getMoreResults();
+                    }
+                    if (hasResult) {
+                        try (ResultSet rs = ps.getResultSet()) {
+                            if (rs.next()) {
+                                found = mapInvoiceRow(rs, "NoiTimThay");
+                            }
+                        }
+                    }
+                }
+            } else {
+                methodUsed = "Truy vấn 4 phần xuyên site (chưa cài sp_TimHoaDon)";
+                found = searchInvoiceFallback(connection, invoiceId);
+            }
+
+            if (found != null) {
+                return new DistributedInvoiceSearchResponse(
+                        LocalDateTime.now(),
+                        invoiceId,
+                        true,
+                        found.sourceSite(),
+                        methodUsed,
+                        found,
+                        String.format("Tìm thấy hóa đơn %s tại %s.", invoiceId, found.sourceSite()));
+            }
+            return new DistributedInvoiceSearchResponse(
+                    LocalDateTime.now(),
+                    invoiceId,
+                    false,
+                    null,
+                    methodUsed,
+                    null,
+                    String.format("Không tìm thấy hóa đơn %s trên Central hoặc bất kỳ site nào đang online.", invoiceId));
+        } catch (AppException exception) {
+            throw exception;
+        } catch (SQLException exception) {
+            log.error("Tìm hóa đơn phân tán {} thất bại", invoiceId, exception);
+            throw new AppException(ErrorCode.SITE_MONITORING_FAILED);
+        }
+    }
+
+    public DistributedInvoiceActionResponse updateDistributedInvoiceStatus(String rawInvoiceId, String rawStatus) {
+        String invoiceId = rawInvoiceId == null ? "" : rawInvoiceId.trim();
+        String status = rawStatus == null ? "" : rawStatus.trim().toUpperCase(Locale.ROOT);
+        if (invoiceId.isEmpty() || !VALID_INVOICE_STATUSES.contains(status)) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        try (Connection connection = dataSource.getConnection()) {
+            requireCentral(connection);
+            String targetSite = locateInvoiceSite(connection, invoiceId);
+            boolean hasProc = procedureExists(connection, "sp_CapNhatHoaDon");
+            String methodUsed;
+
+            if (hasProc) {
+                methodUsed = "EXEC dbo.sp_CapNhatHoaDon @MaHoaDon, @TrangThai";
+                try (PreparedStatement ps = connection.prepareStatement(
+                        "EXEC dbo.sp_CapNhatHoaDon @MaHoaDon = ?, @TrangThai = ?")) {
+                    ps.setQueryTimeout(12);
+                    ps.setString(1, invoiceId);
+                    ps.setString(2, status);
+                    ps.execute();
+                } catch (SQLException exception) {
+                    if (exception.getErrorCode() == 50004) {
+                        throw new AppException(ErrorCode.INVOICE_NOT_FOUND);
+                    }
+                    throw exception;
+                }
+            } else {
+                methodUsed = "UPDATE 4 phần xuyên site (chưa cài sp_CapNhatHoaDon)";
+                if (targetSite == null) {
+                    throw new AppException(ErrorCode.INVOICE_NOT_FOUND);
+                }
+                String sql = targetSite.startsWith("LOCAL")
+                        ? "UPDATE dbo.HoaDon SET TrangThai = ?, LastModified = SYSUTCDATETIME() WHERE MaHoaDon = ?"
+                        : "UPDATE [" + targetSite + "].[Fashion_Store].[dbo].[HoaDon] SET TrangThai = ?, LastModified = SYSUTCDATETIME() WHERE MaHoaDon = ?";
+                try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                    ps.setQueryTimeout(10);
+                    ps.setString(1, status);
+                    ps.setString(2, invoiceId);
+                    if (ps.executeUpdate() == 0) {
+                        throw new AppException(ErrorCode.INVOICE_NOT_FOUND);
+                    }
+                }
+            }
+
+            boolean synced = targetSite != null && targetSite.startsWith("SITE_") && syncOneSiteQuietly(targetSite);
+            String siteLabel = targetSite != null ? targetSite : "site sở hữu";
+            String msg = synced
+                    ? String.format("Đã cập nhật hóa đơn %s sang %s tại %s và đồng bộ về Central.", invoiceId, status, siteLabel)
+                    : String.format("Đã cập nhật hóa đơn %s sang %s tại %s.", invoiceId, status, siteLabel);
+
+            return new DistributedInvoiceActionResponse(
+                    LocalDateTime.now(), invoiceId, "UPDATE", siteLabel, status, methodUsed, msg);
+        } catch (AppException exception) {
+            throw exception;
+        } catch (SQLException exception) {
+            log.error("Cập nhật hóa đơn phân tán {} thất bại", invoiceId, exception);
+            throw new AppException(ErrorCode.SITE_MONITORING_FAILED);
+        }
+    }
+
+    public DistributedInvoiceActionResponse deleteDistributedInvoice(String rawInvoiceId) {
+        String invoiceId = rawInvoiceId == null ? "" : rawInvoiceId.trim();
+        if (invoiceId.isEmpty()) {
+            throw new AppException(ErrorCode.INVALID_REQUEST);
+        }
+        try (Connection connection = dataSource.getConnection()) {
+            requireCentral(connection);
+            String targetSite = locateInvoiceSite(connection, invoiceId);
+            boolean hasProc = procedureExists(connection, "sp_XoaHoaDon");
+            String methodUsed;
+
+            if (hasProc) {
+                methodUsed = "EXEC dbo.sp_XoaHoaDon @MaHoaDon";
+                try (PreparedStatement ps = connection.prepareStatement("EXEC dbo.sp_XoaHoaDon @MaHoaDon = ?")) {
+                    ps.setQueryTimeout(12);
+                    ps.setString(1, invoiceId);
+                    ps.execute();
+                } catch (SQLException exception) {
+                    if (exception.getErrorCode() == 50005) {
+                        throw new AppException(ErrorCode.INVOICE_NOT_FOUND);
+                    }
+                    throw exception;
+                }
+            } else {
+                methodUsed = "DELETE 4 phần xuyên site (chưa cài sp_XoaHoaDon)";
+                if (targetSite == null) {
+                    throw new AppException(ErrorCode.INVOICE_NOT_FOUND);
+                }
+                String prefix = targetSite.startsWith("LOCAL")
+                        ? "dbo."
+                        : "[" + targetSite + "].[Fashion_Store].[dbo].";
+                try (PreparedStatement ps1 = connection.prepareStatement(
+                        "DELETE FROM " + prefix + "[ChiTietHoaDon] WHERE MaHoaDon = ?")) {
+                    ps1.setQueryTimeout(10);
+                    ps1.setString(1, invoiceId);
+                    ps1.executeUpdate();
+                }
+                try (PreparedStatement ps2 = connection.prepareStatement(
+                        "DELETE FROM " + prefix + "[HoaDon] WHERE MaHoaDon = ?")) {
+                    ps2.setQueryTimeout(10);
+                    ps2.setString(1, invoiceId);
+                    if (ps2.executeUpdate() == 0) {
+                        throw new AppException(ErrorCode.INVOICE_NOT_FOUND);
+                    }
+                }
+            }
+
+            boolean synced = targetSite != null && targetSite.startsWith("SITE_") && syncOneSiteQuietly(targetSite);
+            String siteLabel = targetSite != null ? targetSite : "site sở hữu";
+            String msg = synced
+                    ? String.format("Đã xóa hóa đơn %s (kèm chi tiết) tại %s và đồng bộ về Central.", invoiceId, siteLabel)
+                    : String.format("Đã xóa hóa đơn %s (kèm chi tiết) tại %s.", invoiceId, siteLabel);
+
+            return new DistributedInvoiceActionResponse(
+                    LocalDateTime.now(), invoiceId, "DELETE", siteLabel, null, methodUsed, msg);
+        } catch (AppException exception) {
+            throw exception;
+        } catch (SQLException exception) {
+            log.error("Xóa hóa đơn phân tán {} thất bại", invoiceId, exception);
+            throw new AppException(ErrorCode.SITE_MONITORING_FAILED);
+        }
+    }
+
+    private List<DistributedInvoiceRow> execSpListInvoices(Connection connection) throws SQLException {
+        List<DistributedInvoiceRow> rows = new ArrayList<>();
+        try (PreparedStatement ps = connection.prepareStatement("EXEC dbo.sp_DanhSachHoaDon_ToanBo")) {
+            ps.setQueryTimeout(12);
+            boolean hasResult = ps.execute();
+            while (!hasResult && ps.getUpdateCount() != -1) {
+                hasResult = ps.getMoreResults();
+            }
+            if (hasResult) {
+                try (ResultSet rs = ps.getResultSet()) {
+                    while (rs.next()) {
+                        rows.add(mapInvoiceRow(rs, "NguonSite"));
+                    }
+                }
+            }
+        }
+        return rows;
+    }
+
+    private List<DistributedInvoiceRow> queryInvoicesDirectlyPerOnlineSite(
+            Connection connection, Map<String, String> linkedHosts, List<String> offlineSites) {
+        List<DistributedInvoiceRow> rows = new ArrayList<>();
+        for (SiteBranchTarget target : BRANCH_TARGETS) {
+            if (offlineSites.contains(target.siteId()) || !isTcpReachable(linkedHosts.get(target.siteId()))) {
+                continue;
+            }
+            String sql = "SELECT N'" + target.siteId() + "' AS NguonSite, "
+                    + "MaHoaDon, MaChiNhanh, MaKhachHang, MaNhanVien, NgayLap, TongTien, PhuongThucTT, TrangThai "
+                    + "FROM [" + target.siteId() + "].[Fashion_Store].[dbo].[HoaDon]";
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setQueryTimeout(8);
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        rows.add(mapInvoiceRow(rs, "NguonSite"));
+                    }
+                }
+            } catch (SQLException exception) {
+                log.warn("Bỏ qua {} khi gom hóa đơn phân tán: {}", target.siteId(), exception.getMessage());
+                if (!offlineSites.contains(target.siteId())) {
+                    offlineSites.add(target.siteId());
+                }
+            }
+        }
+        rows.sort(Comparator.comparing(
+                DistributedInvoiceRow::createdAt, Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(DistributedInvoiceRow::invoiceId, Comparator.nullsLast(Comparator.naturalOrder())));
+        return rows;
+    }
+
+    private DistributedInvoiceRow searchInvoiceFallback(Connection connection, String invoiceId) throws SQLException {
+        String localSql = "SELECT N'LOCAL (' + DB_NAME() + N')' AS NoiTimThay, "
+                + "MaHoaDon, MaChiNhanh, MaKhachHang, MaNhanVien, NgayLap, TongTien, PhuongThucTT, TrangThai "
+                + "FROM dbo.HoaDon WHERE MaHoaDon = ?";
+        try (PreparedStatement ps = connection.prepareStatement(localSql)) {
+            ps.setString(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return mapInvoiceRow(rs, "NoiTimThay");
+                }
+            }
+        }
+        Map<String, String> linkedHosts = readLinkedHosts(connection);
+        for (SiteBranchTarget target : BRANCH_TARGETS) {
+            if (!isTcpReachable(linkedHosts.get(target.siteId()))) {
+                continue;
+            }
+            String remoteSql = "SELECT N'" + target.siteId() + "' AS NoiTimThay, "
+                    + "MaHoaDon, MaChiNhanh, MaKhachHang, MaNhanVien, NgayLap, TongTien, PhuongThucTT, TrangThai "
+                    + "FROM [" + target.siteId() + "].[Fashion_Store].[dbo].[HoaDon] WHERE MaHoaDon = ?";
+            try (PreparedStatement ps = connection.prepareStatement(remoteSql)) {
+                ps.setQueryTimeout(6);
+                ps.setString(1, invoiceId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return mapInvoiceRow(rs, "NoiTimThay");
+                    }
+                }
+            } catch (SQLException exception) {
+                log.debug("Bỏ qua {} khi tìm hóa đơn {}: {}", target.siteId(), invoiceId, exception.getMessage());
+            }
+        }
+        return null;
+    }
+
+    private String locateInvoiceSite(Connection connection, String invoiceId) throws SQLException {
+        Map<String, String> linkedHosts = readLinkedHosts(connection);
+        for (SiteBranchTarget target : BRANCH_TARGETS) {
+            if (!isTcpReachable(linkedHosts.get(target.siteId()))) {
+                continue;
+            }
+            String sql = "SELECT 1 FROM [" + target.siteId() + "].[Fashion_Store].[dbo].[HoaDon] WHERE MaHoaDon = ?";
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setQueryTimeout(6);
+                ps.setString(1, invoiceId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        return target.siteId();
+                    }
+                }
+            } catch (SQLException exception) {
+                log.debug("Bỏ qua {} khi định vị hóa đơn {}: {}", target.siteId(), invoiceId, exception.getMessage());
+            }
+        }
+        try (PreparedStatement ps = connection.prepareStatement("SELECT 1 FROM dbo.HoaDon WHERE MaHoaDon = ?")) {
+            ps.setString(1, invoiceId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    return "LOCAL (Fashion_Central)";
+                }
+            }
+        }
+        return null;
+    }
+
+    private static DistributedInvoiceRow mapInvoiceRow(ResultSet rs, String sourceCol) throws SQLException {
+        return new DistributedInvoiceRow(
+                rs.getString(sourceCol),
+                rs.getString("MaHoaDon"),
+                rs.getString("MaChiNhanh"),
+                rs.getString("MaKhachHang"),
+                rs.getString("MaNhanVien"),
+                toLocalDateTime(rs.getTimestamp("NgayLap")),
+                rs.getBigDecimal("TongTien"),
+                rs.getString("PhuongThucTT"),
+                rs.getString("TrangThai"));
+    }
+
     // ---------------------------------------------------------------- Helpers
 
     private void requireCentral(Connection connection) throws SQLException {
@@ -657,6 +1044,15 @@ public class DistributedLabService {
     private boolean tableExists(Connection connection, String tableName) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement("SELECT OBJECT_ID(?, N'U')")) {
             ps.setString(1, "dbo." + tableName);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getObject(1) != null;
+            }
+        }
+    }
+
+    private boolean procedureExists(Connection connection, String procName) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement("SELECT OBJECT_ID(?, N'P')")) {
+            ps.setString(1, "dbo." + procName);
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next() && rs.getObject(1) != null;
             }
@@ -739,7 +1135,7 @@ public class DistributedLabService {
             return true;
         }
         try (Socket socket = new Socket()) {
-            socket.connect(new InetSocketAddress(host, port), 600);
+            socket.connect(new InetSocketAddress(host, port), 1200);
             return true;
         } catch (IOException exception) {
             return false;
@@ -756,21 +1152,21 @@ public class DistributedLabService {
 
     private SiteFragmentSummary awaitSiteSummary(SiteBranchTarget target, Future<SiteFragmentSummary> future) {
         try {
-            return future.get(4, TimeUnit.SECONDS);
+            return future.get(9, TimeUnit.SECONDS);
         } catch (TimeoutException | InterruptedException | ExecutionException exception) {
             if (exception instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             return new SiteFragmentSummary(
                     target.siteId(), target.name(), target.branchId(), false,
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Không phản hồi trong 4 giây");
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Không phản hồi trong 9 giây");
         }
     }
 
     private ProductStockAcrossSite awaitProductStock(
             SiteBranchTarget target, Integer centralQty, Future<ProductStockAcrossSite> future) {
         try {
-            return future.get(4, TimeUnit.SECONDS);
+            return future.get(9, TimeUnit.SECONDS);
         } catch (TimeoutException | InterruptedException | ExecutionException exception) {
             if (exception instanceof InterruptedException) {
                 Thread.currentThread().interrupt();

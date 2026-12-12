@@ -2,8 +2,12 @@ package com.fashionstore.backend.controller;
 
 import com.fashionstore.backend.dto.ApiResponse;
 import com.fashionstore.backend.dto.request.ConcurrencyDemoRequest;
+import com.fashionstore.backend.dto.request.DistributedInvoiceStatusRequest;
 import com.fashionstore.backend.dto.request.DistributedTransferRequest;
 import com.fashionstore.backend.dto.response.ConcurrencyDemoResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceActionResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceListResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceSearchResponse;
 import com.fashionstore.backend.dto.response.DistributedTransferResponse;
 import com.fashionstore.backend.dto.response.FragmentationCheckResponse;
 import com.fashionstore.backend.dto.response.SiteConflictResponse;
@@ -26,9 +30,11 @@ import lombok.RequiredArgsConstructor;
 import lombok.experimental.FieldDefaults;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -172,6 +178,55 @@ public class SiteController {
             @Valid @RequestBody ConcurrencyDemoRequest request) {
         ConcurrencyDemoResponse result = distributedLabService.runConcurrencyDemo(request);
         return ResponseEntity.ok(ApiResponse.<ConcurrencyDemoResponse>builder()
+                .message(result.message())
+                .result(result)
+                .build());
+    }
+
+    @GetMapping("/distributed-invoices")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Gom danh sách hóa đơn 3 site bằng sp_DanhSachHoaDon_ToanBo (UNION ALL)")
+    public ResponseEntity<ApiResponse<DistributedInvoiceListResponse>> listDistributedInvoices() {
+        DistributedInvoiceListResponse result = distributedLabService.listDistributedInvoices();
+        return ResponseEntity.ok(ApiResponse.<DistributedInvoiceListResponse>builder()
+                .message("Truy vấn danh sách hóa đơn phân tán thành công")
+                .result(result)
+                .build());
+    }
+
+    @GetMapping("/distributed-invoices/search")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Tìm hóa đơn xuyên 3 site bằng sp_TimHoaDon")
+    public ResponseEntity<ApiResponse<DistributedInvoiceSearchResponse>> searchDistributedInvoice(
+            @RequestParam String invoiceId) {
+        DistributedInvoiceSearchResponse result = distributedLabService.searchDistributedInvoice(invoiceId);
+        return ResponseEntity.ok(ApiResponse.<DistributedInvoiceSearchResponse>builder()
+                .message(result.message())
+                .result(result)
+                .build());
+    }
+
+    @PutMapping("/distributed-invoices/{invoiceId}/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Cập nhật trạng thái hóa đơn trên đúng site bằng sp_CapNhatHoaDon")
+    public ResponseEntity<ApiResponse<DistributedInvoiceActionResponse>> updateDistributedInvoiceStatus(
+            @PathVariable String invoiceId,
+            @Valid @RequestBody DistributedInvoiceStatusRequest request) {
+        DistributedInvoiceActionResponse result =
+                distributedLabService.updateDistributedInvoiceStatus(invoiceId, request.status());
+        return ResponseEntity.ok(ApiResponse.<DistributedInvoiceActionResponse>builder()
+                .message(result.message())
+                .result(result)
+                .build());
+    }
+
+    @DeleteMapping("/distributed-invoices/{invoiceId}")
+    @PreAuthorize("hasRole('ADMIN')")
+    @Operation(summary = "Xóa hóa đơn (và chi tiết) trên đúng site bằng sp_XoaHoaDon")
+    public ResponseEntity<ApiResponse<DistributedInvoiceActionResponse>> deleteDistributedInvoice(
+            @PathVariable String invoiceId) {
+        DistributedInvoiceActionResponse result = distributedLabService.deleteDistributedInvoice(invoiceId);
+        return ResponseEntity.ok(ApiResponse.<DistributedInvoiceActionResponse>builder()
                 .message(result.message())
                 .result(result)
                 .build());

@@ -2,8 +2,13 @@ package com.fashionstore.backend.controller;
 
 import com.fashionstore.backend.dto.ApiResponse;
 import com.fashionstore.backend.dto.request.ConcurrencyDemoRequest;
+import com.fashionstore.backend.dto.request.DistributedInvoiceStatusRequest;
 import com.fashionstore.backend.dto.request.DistributedTransferRequest;
 import com.fashionstore.backend.dto.response.ConcurrencyDemoResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceActionResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceListResponse;
+import com.fashionstore.backend.dto.response.DistributedInvoiceRow;
+import com.fashionstore.backend.dto.response.DistributedInvoiceSearchResponse;
 import com.fashionstore.backend.dto.response.DistributedTransferResponse;
 import com.fashionstore.backend.dto.response.SiteConflictResponse;
 import com.fashionstore.backend.dto.response.SiteScheduleResponse;
@@ -12,6 +17,7 @@ import com.fashionstore.backend.dto.response.SiteSyncAllResponse;
 import com.fashionstore.backend.dto.response.SiteSyncAllResponse.SiteSyncItemResult;
 import com.fashionstore.backend.service.DistributedLabService;
 import com.fashionstore.backend.service.SiteService;
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -169,5 +175,36 @@ class SiteControllerTest {
         assertTrue(response.getBody().getResult().blockingObserved());
         assertEquals(40, response.getBody().getResult().stockBefore());
         assertEquals(40, response.getBody().getResult().stockAfter());
+    }
+
+    @Test
+    void distributedInvoiceEndpoints_delegateToLabService() {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 12, 15, 50, 0);
+        DistributedInvoiceRow row = new DistributedInvoiceRow(
+                "SITE_Q1", "CN1-HD001", "CN1", "Q1-KH001", "NV00000001",
+                now, new BigDecimal("796000.00"), "TIEN_MAT", "DA_THANH_TOAN");
+
+        when(distributedLabService.listDistributedInvoices())
+                .thenReturn(new DistributedInvoiceListResponse(now, "EXEC dbo.sp_DanhSachHoaDon_ToanBo", List.of(), List.of(row)));
+        when(distributedLabService.searchDistributedInvoice("CN1-HD001"))
+                .thenReturn(new DistributedInvoiceSearchResponse(now, "CN1-HD001", true, "SITE_Q1",
+                        "EXEC dbo.sp_TimHoaDon @MaHoaDon", row, "Tìm thấy tại SITE_Q1"));
+        when(distributedLabService.updateDistributedInvoiceStatus("CN1-HD001", "DA_HUY"))
+                .thenReturn(new DistributedInvoiceActionResponse(now, "CN1-HD001", "UPDATE", "SITE_Q1",
+                        "DA_HUY", "EXEC dbo.sp_CapNhatHoaDon", "Đã cập nhật"));
+        when(distributedLabService.deleteDistributedInvoice("CN1-HD001"))
+                .thenReturn(new DistributedInvoiceActionResponse(now, "CN1-HD001", "DELETE", "SITE_Q1",
+                        null, "EXEC dbo.sp_XoaHoaDon", "Đã xóa"));
+
+        var listRes = siteController.listDistributedInvoices();
+        var searchRes = siteController.searchDistributedInvoice("CN1-HD001");
+        var updateRes = siteController.updateDistributedInvoiceStatus("CN1-HD001", new DistributedInvoiceStatusRequest("DA_HUY"));
+        var deleteRes = siteController.deleteDistributedInvoice("CN1-HD001");
+
+        assertEquals(1, listRes.getBody().getResult().invoices().size());
+        assertTrue(searchRes.getBody().getResult().found());
+        assertEquals("SITE_Q1", searchRes.getBody().getResult().foundAt());
+        assertEquals("DA_HUY", updateRes.getBody().getResult().newStatus());
+        assertEquals("DELETE", deleteRes.getBody().getResult().action());
     }
 }
