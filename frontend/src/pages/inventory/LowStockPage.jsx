@@ -5,6 +5,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { BRANCHES } from '../../config/branches'
 import { STOCK_STATUS, STOCK_STATUS_LABEL } from '../../utils/format'
 import * as inventoryService from '../../services/inventoryService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Sắp hết hàng: các mã tồn <= mức tồn tối thiểu, hết hàng khi không còn sản phẩm.
 // Manager thấy cảnh báo của chi nhánh mình.
@@ -16,15 +17,16 @@ const TONE = {
 }
 
 // Khoá của lần tải dữ liệu, dùng để biết dữ liệu trên màn hình còn khớp bộ lọc hay không.
-const buildKey = (branch, search) => `${branch ?? 'all'}|${search}`
+const buildKey = (branch, search, version) => `${branch ?? 'all'}|${search}|${version}`
 
 export default function LowStockPage() {
   const { user } = useAuth()
   const [keyword, setKeyword] = useState('')
   const [search, setSearch] = useState('')
+  const [reload, setReload] = useState(0)
   const [result, setResult] = useState({ key: '', rows: [], error: '' })
 
-  const requestKey = buildKey(user.branchId ?? null, search)
+  const requestKey = buildKey(user.branchId ?? null, search, reload)
   const loading = result.key !== requestKey
   const rows = result.rows
   const error = result.error
@@ -36,7 +38,7 @@ export default function LowStockPage() {
 
   useEffect(() => {
     let alive = true
-    const key = buildKey(user.branchId ?? null, search)
+    const key = buildKey(user.branchId ?? null, search, reload)
     inventoryService
       .listLowStock({ branchId: user.branchId ?? null, keyword: search })
       .then((list) => {
@@ -48,7 +50,22 @@ export default function LowStockPage() {
     return () => {
       alive = false
     }
-  }, [user.branchId, search])
+  }, [user.branchId, search, reload])
+
+  useEffect(() => {
+    const refresh = () => setReload((v) => v + 1)
+    const unsubscribe = subscribeSitesSynced(refresh)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [])
 
   const outOfStock = useMemo(() => rows.filter((row) => row.stockStatus === STOCK_STATUS.OUT), [rows])
   const lowStock = useMemo(() => rows.filter((row) => row.stockStatus === STOCK_STATUS.LOW), [rows])

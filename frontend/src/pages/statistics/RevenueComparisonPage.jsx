@@ -4,6 +4,7 @@ import { Card, DataTable, Select, Spinner, StatCard } from '../../components/ui'
 import { BRANCHES, getBranch } from '../../config/branches'
 import { formatDate, formatMoney } from '../../utils/format'
 import * as statisticsService from '../../services/statisticsService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // So sánh doanh thu giữa các chi nhánh trong cùng một khoảng thời gian.
 
@@ -16,9 +17,10 @@ const PERIOD_OPTIONS = [
 
 export default function RevenueComparisonPage() {
   const [days, setDays] = useState('30')
+  const [reload, setReload] = useState(0)
   const [result, setResult] = useState({ key: '', branches: [], matrix: [], error: '' })
 
-  const requestKey = `revenue-compare|${days}`
+  const requestKey = `revenue-compare|${days}|${reload}`
   const loading = result.key !== requestKey
   const branches = result.branches
   const matrix = result.matrix
@@ -26,7 +28,7 @@ export default function RevenueComparisonPage() {
 
   useEffect(() => {
     let alive = true
-    const key = `revenue-compare|${days}`
+    const key = `revenue-compare|${days}|${reload}`
     const period = Number(days)
     Promise.all([
       statisticsService.getRevenueByBranch({ days: period }),
@@ -41,7 +43,11 @@ export default function RevenueComparisonPage() {
     return () => {
       alive = false
     }
-  }, [days])
+  }, [days, reload])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => setReload((v) => v + 1))
+  }, [])
 
   const totalRevenue = useMemo(
     () => branches.reduce((sum, branch) => sum + branch.revenue, 0),

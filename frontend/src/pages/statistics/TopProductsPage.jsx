@@ -4,6 +4,7 @@ import { Card, DataTable, Select, Spinner, StatCard } from '../../components/ui'
 import { BRANCHES } from '../../config/branches'
 import { formatMoney } from '../../utils/format'
 import * as statisticsService from '../../services/statisticsService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Sản phẩm bán chạy trên toàn chuỗi, xếp theo doanh thu hoặc số lượng bán.
 
@@ -22,16 +23,17 @@ export default function TopProductsPage() {
   const [days, setDays] = useState('30')
   const [branchFilter, setBranchFilter] = useState('')
   const [sortBy, setSortBy] = useState('revenue')
+  const [reload, setReload] = useState(0)
   const [result, setResult] = useState({ key: '', rows: [], error: '' })
 
-  const requestKey = `top-products|${days}|${branchFilter}|${sortBy}`
+  const requestKey = `top-products|${days}|${branchFilter}|${sortBy}|${reload}`
   const loading = result.key !== requestKey
   const rows = result.rows
   const error = result.error
 
   useEffect(() => {
     let alive = true
-    const key = `top-products|${days}|${branchFilter}|${sortBy}`
+    const key = `top-products|${days}|${branchFilter}|${sortBy}|${reload}`
     const period = Number(days)
     statisticsService
       .getTopProducts({ branchId: branchFilter || null, days: period, limit: 50, sortBy })
@@ -44,7 +46,11 @@ export default function TopProductsPage() {
     return () => {
       alive = false
     }
-  }, [days, branchFilter, sortBy])
+  }, [days, branchFilter, sortBy, reload])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => setReload((v) => v + 1))
+  }, [])
 
   const totalQuantity = useMemo(() => rows.reduce((sum, row) => sum + row.quantity, 0), [rows])
   const totalRevenue = useMemo(() => rows.reduce((sum, row) => sum + row.revenue, 0), [rows])

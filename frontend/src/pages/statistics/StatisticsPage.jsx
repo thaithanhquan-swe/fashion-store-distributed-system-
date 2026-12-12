@@ -5,6 +5,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { BRANCHES } from '../../config/branches'
 import { formatDate, formatMoney } from '../../utils/format'
 import * as statisticsService from '../../services/statisticsService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Thống kê bán hàng. Manager xem chi nhánh của mình, admin xem toàn chuỗi.
 
@@ -15,17 +16,18 @@ const PERIOD_OPTIONS = [
 ]
 
 // Khoá của lần tải dữ liệu, dùng để biết dữ liệu trên màn hình còn khớp bộ lọc hay không.
-const buildKey = (branch, days) => `${branch ?? 'all'}|${days}`
+const buildKey = (branch, days, version) => `${branch ?? 'all'}|${days}|${version}`
 
 export default function StatisticsPage() {
   const { user } = useAuth()
   const isAdmin = user.role === 'admin'
   const [days, setDays] = useState('30')
   const [branchFilter, setBranchFilter] = useState('')
+  const [reload, setReload] = useState(0)
   const [result, setResult] = useState({ key: '', summary: null, series: [], topProducts: [], error: '' })
 
   const scopeBranch = isAdmin ? branchFilter || null : user.branchId ?? null
-  const requestKey = buildKey(scopeBranch, days)
+  const requestKey = buildKey(scopeBranch, days, reload)
   const loading = result.key !== requestKey
   const summary = result.summary
   const series = result.series
@@ -34,7 +36,7 @@ export default function StatisticsPage() {
 
   useEffect(() => {
     let alive = true
-    const key = buildKey(scopeBranch, days)
+    const key = buildKey(scopeBranch, days, reload)
     const period = Number(days)
     Promise.all([
       statisticsService.getRevenueSummary({ branchId: scopeBranch, days: period }),
@@ -50,7 +52,11 @@ export default function StatisticsPage() {
     return () => {
       alive = false
     }
-  }, [scopeBranch, days])
+  }, [scopeBranch, days, reload])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => setReload((v) => v + 1))
+  }, [])
 
   const maxDaily = useMemo(() => Math.max(1, ...series.map((day) => day.revenue)), [series])
 

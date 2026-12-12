@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CircleOff, Minus, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { Badge, Button, EmptyState, Select, SearchBar, Spinner } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatMoney } from '../../utils/format'
 import { listInventory } from '../../services/inventoryService'
+import { subscribeSitesSynced } from '../../services/siteService'
 import { CATEGORIES, PRODUCT_STATUS, getProducts } from '../../services/productService'
 import CheckoutModal from './CheckoutModal'
 
@@ -18,6 +19,10 @@ export default function PosPage() {
     const qty = new Map(stock.map((r) => [r.productId, r.quantity]))
     return products.filter((p) => p.status === PRODUCT_STATUS.ACTIVE).map((p) => ({ ...p, stock: qty.get(p.productId) ?? 0 }))
   }, [user.branchId])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => reload())
+  }, [reload])
 
   const [keyword, setKeyword] = useState('')
   const [category, setCategory] = useState('')

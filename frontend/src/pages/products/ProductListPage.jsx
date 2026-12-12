@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CircleOff, Eye, EyeOff, Pencil, Plus } from 'lucide-react'
 import { Badge, Button, ConfirmModal, DataTable, EmptyState, SearchBar, Select, Spinner } from '../../components/ui'
 import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatMoney, STOCK_STATUS } from '../../utils/format'
 import { listInventory } from '../../services/inventoryService'
+import { subscribeSitesSynced } from '../../services/siteService'
 import {
   CATEGORIES,
   PRODUCT_STATUS,
@@ -32,6 +33,10 @@ export default function ProductListPage() {
     }
     return products.map((p) => ({ ...p, stock: byProduct.get(p.productId) ?? { quantity: 0, stockStatus: STOCK_STATUS.OUT } }))
   }, [user.branchId])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => reload())
+  }, [reload])
 
   const [keyword, setKeyword] = useState('')
   const [category, setCategory] = useState('')

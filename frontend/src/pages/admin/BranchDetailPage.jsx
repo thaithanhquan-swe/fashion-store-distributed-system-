@@ -1,9 +1,11 @@
+import { useEffect } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, CircleOff, MapPin, Phone, Receipt, TriangleAlert, UserRound, Users, Wallet } from 'lucide-react'
 import { Badge, Button, Card, EmptyState, Spinner, StatCard } from '../../components/ui'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatMoney, STOCK_STATUS } from '../../utils/format'
 import { getBranchDetail } from '../../services/branchService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Biểu đồ cột doanh thu theo ngày, vẽ bằng thẻ div (không cần thư viện biểu đồ).
 function RevenueBars({ series }) {
@@ -24,6 +26,10 @@ export default function BranchDetailPage() {
   const { branchId } = useParams()
   const navigate = useNavigate()
   const { data: b, loading, error, reload } = useAsyncData(() => getBranchDetail(branchId), [branchId])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => reload())
+  }, [reload])
 
   const back = (
     <Link to="/admin/branches" className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-ink/60 hover:text-accent">
