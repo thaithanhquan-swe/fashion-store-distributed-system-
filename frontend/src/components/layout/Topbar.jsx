@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { CircleAlert, Clock, LogOut, Menu, RefreshCw, WifiOff } from 'lucide-react'
 import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
-import { SITES_SYNCED_EVENT, getSiteSummary } from '../../services/siteService'
+import { getSiteSummary, subscribeSitesSynced } from '../../services/siteService'
 import { formatDateTimeSeconds, formatTimeSeconds } from '../../utils/format'
 import { getBranch } from '../../config/branches'
 import { ROLE_LABEL } from '../../config/nav'
@@ -62,22 +62,28 @@ export default function Topbar({ onMenu }) {
   }, [reload])
 
   useEffect(() => {
-    const onSynced = (event) => {
-      const detail = event.detail
+    const onSynced = (detail) => {
       if (detail?.syncedAt) {
-        setSyncNotice({
-          ok: detail.failedSites === 0,
-          at: detail.syncedAt,
-          text:
-            detail.failedSites === 0
-              ? `Đồng bộ ${detail.succeededSites}/${detail.totalSites} site`
-              : `${detail.succeededSites}/${detail.totalSites} site OK`,
-        })
+        if (detail.singleSite) {
+          setSyncNotice({
+            ok: true,
+            at: detail.syncedAt,
+            text: detail.started || detail.alreadyRunning ? `Đang đồng bộ ${detail.siteId}` : `Đã đồng bộ ${detail.siteId}`,
+          })
+        } else {
+          setSyncNotice({
+            ok: detail.failedSites === 0,
+            at: detail.syncedAt,
+            text:
+              detail.failedSites === 0
+                ? `Đồng bộ ${detail.succeededSites}/${detail.totalSites} site`
+                : `${detail.succeededSites}/${detail.totalSites} site OK`,
+          })
+        }
       }
       reload()
     }
-    window.addEventListener(SITES_SYNCED_EVENT, onSynced)
-    return () => window.removeEventListener(SITES_SYNCED_EVENT, onSynced)
+    return subscribeSitesSynced(onSynced)
   }, [reload])
 
   const isCentralHost = sync?.centralNode ?? !user.branchId

@@ -57,6 +57,11 @@ public class SiteService {
     static final int PING_TIMEOUT_SECONDS = 3;
     static final int TCP_PRECHECK_TIMEOUT_MS = 600;
     static final long CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(10);
+    static final long SYNC_WAIT_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(25);
+    static final long SYNC_POLL_INTERVAL_MILLIS = 400L;
+    static final int SESSION_STATUS_SUCCEEDED = 2;
+    static final int SESSION_STATUS_IDLE = 4;
+    static final int SESSION_STATUS_FAILED = 6;
     static final String CENTRAL = "CENTRAL";
     static final String STATUS_ONLINE = "ONLINE";
     static final String STATUS_DEGRADED = "DEGRADED";
@@ -147,7 +152,11 @@ public class SiteService {
         if (!ping.ok()) {
             throw new AppException(ErrorCode.SITE_UNREACHABLE);
         }
-        return syncNode(node, isCentralRole());
+        try {
+            return syncNode(node, isCentralRole());
+        } finally {
+            cachedSites.set(null);
+        }
     }
 
     public SiteScheduleResponse toggleSchedule(String siteId, boolean enabled) {
@@ -283,7 +292,8 @@ public class SiteService {
         return runLocalSync(node);
     }
 
-    // Central: khởi động job Merge Agent của đúng publication/site.
+    // Central: khởi động job Merge Agent của đúng publication/site và chờ hoàn tất
+    // để dữ liệu (hóa đơn, tồn kho, khách hàng) có mặt ngay trên Central trước khi trả về.
     private SiteSyncResponse startMergeAgent(SiteNode node) {
         try (Connection connection = dataSource.getConnection()) {
             AgentInfo agent = readAgents(connection).stream()
@@ -301,21 +311,180 @@ public class SiteService {
             } catch (SQLException exception) {
                 log.debug("Không đọc được số thay đổi chờ cho {}: {}", node.siteId(), exception.getMessage());
             }
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "EXEC msdb.dbo.sp_start_job @job_id = ?")) {
-                statement.setString(1, agent.jobId());
-                statement.execute();
-            } catch (SQLException exception) {
-                if (isJobAlreadyRunning(exception)) {
-                    return new SiteSyncResponse(pending, true, true, LocalDateTime.now());
-                }
-                throw exception;
-            }
-            return new SiteSyncResponse(pending, true, false, LocalDateTime.now());
+
+            int beforeSessionId = readLatestSession(connection, agent.name())
+                    .map(Session::sessionId)
+                    .orElse(0);
+            JobActivity beforeActivity = readLatestJobActivity(connection, agent.jobId());
+            boolean alreadyRunning = startAgentJob(connection, agent.jobId());
+            return waitForMergeAgentCompletion(
+                    connection, node, agent, beforeSessionId, beforeActivity, alreadyRunning, pending);
         } catch (SQLException exception) {
             log.error("Không khởi động được Merge Agent cho {}", node.siteId(), exception);
             throw new AppException(ErrorCode.SITE_SYNC_FAILED);
         }
+    }
+
+    private boolean startAgentJob(Connection connection, String jobId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "EXEC msdb.dbo.sp_start_job @job_id = ?")) {
+            statement.setString(1, jobId);
+            statement.execute();
+            return false;
+        } catch (SQLException exception) {
+            if (isJobAlreadyRunning(exception)) {
+                return true;
+            }
+            throw exception;
+        }
+    }
+
+    private SiteSyncResponse waitForMergeAgentCompletion(
+            Connection connection,
+            SiteNode node,
+            AgentInfo agent,
+            int initialBeforeSessionId,
+            JobActivity initialBeforeActivity,
+            boolean initialAlreadyRunning,
+            int pending) throws SQLException {
+        int beforeSessionId = initialBeforeSessionId;
+        JobActivity beforeActivity = initialBeforeActivity;
+        boolean alreadyRunning = initialAlreadyRunning;
+        boolean retriggeredAfterInFlight = false;
+        long startedNanos = System.nanoTime();
+        long deadlineNanos = startedNanos + TimeUnit.MILLISECONDS.toNanos(SYNC_WAIT_TIMEOUT_MILLIS);
+
+        while (System.nanoTime() < deadlineNanos) {
+            try {
+                Thread.sleep(SYNC_POLL_INTERVAL_MILLIS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return new SiteSyncResponse(pending, true, alreadyRunning, LocalDateTime.now());
+            }
+
+            Session latest = readLatestSession(connection, agent.name()).orElse(null);
+            JobActivity activity = readLatestJobActivity(connection, agent.jobId());
+
+            if (!alreadyRunning) {
+                if (latest != null && latest.sessionId() > beforeSessionId) {
+                    if (isSessionFailed(latest)) {
+                        log.error("Merge Agent cho {} thất bại: {}", node.siteId(), latest.lastMessage());
+                        throw new AppException(ErrorCode.SITE_SYNC_FAILED);
+                    }
+                    if (isSessionCompleted(latest)) {
+                        return new SiteSyncResponse(
+                                sessionRecords(latest),
+                                false,
+                                false,
+                                latest.endTime() != null ? latest.endTime() : LocalDateTime.now());
+                    }
+                }
+                if (hasNewCompletedJobRun(beforeActivity, activity)) {
+                    Session finalSession = readLatestSession(connection, agent.name()).orElse(latest);
+                    if (finalSession != null && finalSession.sessionId() > beforeSessionId) {
+                        if (isSessionFailed(finalSession)) {
+                            log.error("Merge Agent cho {} thất bại: {}", node.siteId(), finalSession.lastMessage());
+                            throw new AppException(ErrorCode.SITE_SYNC_FAILED);
+                        }
+                        return new SiteSyncResponse(
+                                sessionRecords(finalSession),
+                                false,
+                                false,
+                                finalSession.endTime() != null ? finalSession.endTime() : LocalDateTime.now());
+                    }
+                    return new SiteSyncResponse(pending, false, false, LocalDateTime.now());
+                }
+                continue;
+            }
+
+            // Job đang chạy sẵn khi bấm đồng bộ: chờ phiên đang chạy kết thúc,
+            // sau đó kích hoạt thêm 1 lượt mới để chắc chắn lấy đủ hóa đơn vừa tạo.
+            if (activity != null && !activity.running()) {
+                if (!retriggeredAfterInFlight) {
+                    beforeSessionId = latest != null ? Math.max(beforeSessionId, latest.sessionId()) : beforeSessionId;
+                    beforeActivity = activity;
+                    retriggeredAfterInFlight = true;
+                    alreadyRunning = startAgentJob(connection, agent.jobId());
+                    continue;
+                }
+                int records = (latest != null && latest.sessionId() > beforeSessionId)
+                        ? sessionRecords(latest)
+                        : pending;
+                return new SiteSyncResponse(records, false, false, LocalDateTime.now());
+            }
+
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
+            if (activity == null && elapsedMillis >= 1500L && latest != null && isSessionCompleted(latest)) {
+                return new SiteSyncResponse(
+                        sessionRecords(latest),
+                        false,
+                        false,
+                        latest.endTime() != null ? latest.endTime() : LocalDateTime.now());
+            }
+        }
+
+        return new SiteSyncResponse(pending, true, alreadyRunning, LocalDateTime.now());
+    }
+
+    private java.util.Optional<Session> readLatestSession(Connection connection, String agentName) {
+        try {
+            return readSessions(connection, agentName).stream()
+                    .max(Comparator.comparingInt(Session::sessionId));
+        } catch (SQLException exception) {
+            log.debug("Không đọc được phiên Merge Agent mới nhất cho {}: {}", agentName, exception.getMessage());
+            return java.util.Optional.empty();
+        }
+    }
+
+    private JobActivity readLatestJobActivity(Connection connection, String jobId) {
+        String sql = "SELECT TOP 1 a.start_execution_date, a.stop_execution_date "
+                + "FROM msdb.dbo.sysjobactivity a "
+                + "WHERE a.job_id = CONVERT(uniqueidentifier, ?) "
+                + "AND a.session_id = (SELECT MAX(session_id) FROM msdb.dbo.syssessions) "
+                + "ORDER BY a.start_execution_date DESC";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, jobId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    return new JobActivity(null, null);
+                }
+                return new JobActivity(
+                        toLocalDateTime(resultSet.getTimestamp("start_execution_date")),
+                        toLocalDateTime(resultSet.getTimestamp("stop_execution_date")));
+            }
+        } catch (SQLException exception) {
+            log.debug("Không đọc được trạng thái SQL Agent job {}: {}", jobId, exception.getMessage());
+            return null;
+        }
+    }
+
+    static boolean isSessionCompleted(Session session) {
+        return session != null
+                && (session.status() == SESSION_STATUS_SUCCEEDED || session.status() == SESSION_STATUS_IDLE);
+    }
+
+    static boolean isSessionFailed(Session session) {
+        return session != null && session.status() == SESSION_STATUS_FAILED;
+    }
+
+    static int sessionRecords(Session session) {
+        if (session == null) {
+            return 0;
+        }
+        return Math.max(0, session.uploadedCommands() + session.downloadedCommands());
+    }
+
+    static boolean hasNewCompletedJobRun(JobActivity before, JobActivity current) {
+        if (current == null || current.startDate() == null || current.stopDate() == null) {
+            return false;
+        }
+        if (before == null || before.startDate() == null) {
+            return true;
+        }
+        if (current.startDate().isAfter(before.startDate())) {
+            return true;
+        }
+        return before.stopDate() != null && current.stopDate().isAfter(before.stopDate());
     }
 
     private static boolean isJobAlreadyRunning(SQLException exception) {
@@ -832,7 +1001,7 @@ public class SiteService {
     private record AgentInfo(String name, String publication, String publisherDb, String jobId, boolean enabled) {
     }
 
-    private record Session(
+    record Session(
             int sessionId,
             int status,
             LocalDateTime startTime,
@@ -841,6 +1010,12 @@ public class SiteService {
             int uploadedCommands,
             int downloadedCommands,
             String lastMessage) {
+    }
+
+    record JobActivity(LocalDateTime startDate, LocalDateTime stopDate) {
+        boolean running() {
+            return startDate != null && stopDate == null;
+        }
     }
 
     private record Monitoring(

@@ -30,19 +30,84 @@ export async function pingSite(siteId) {
   return client.post(`/api/sites/${encodeURIComponent(siteId)}/ping`)
 }
 
-// Đồng bộ ngay một chi nhánh: khởi động Merge Agent ở Central
-// hoặc chạy procedure đồng bộ thủ công khi backend đang ở máy site.
-export async function syncSite(siteId) {
-  return client.post(`/api/sites/${encodeURIComponent(siteId)}/sync`)
+// Sự kiện thông báo vừa kích hoạt/hoàn tất đồng bộ để Topbar và các trang Central cập nhật cùng lúc.
+export const SITES_SYNCED_EVENT = 'fashion-store:sites-synced'
+const SITES_SYNCED_STORAGE_KEY = 'fashion-store:sites-synced-at'
+const SYNC_SETTLING_UNTIL_KEY = 'fashion-store:sync-settling-until'
+
+function markSyncSettling(durationMs = 20000) {
+  try {
+    sessionStorage.setItem(SYNC_SETTLING_UNTIL_KEY, String(Date.now() + durationMs))
+  } catch {
+    // ignore
+  }
 }
 
-// Sự kiện thông báo vừa kích hoạt đồng bộ để Topbar và trang Trạng thái Site cập nhật cùng lúc.
-export const SITES_SYNCED_EVENT = 'fashion-store:sites-synced'
+export function isSyncSettling() {
+  try {
+    const until = Number(sessionStorage.getItem(SYNC_SETTLING_UNTIL_KEY) || 0)
+    return until > Date.now()
+  } catch {
+    return false
+  }
+}
+
+function emitSitesSynced(detail, stillRunning = false) {
+  if (stillRunning) {
+    markSyncSettling()
+  }
+  window.dispatchEvent(new CustomEvent(SITES_SYNCED_EVENT, { detail }))
+  try {
+    localStorage.setItem(SITES_SYNCED_STORAGE_KEY, JSON.stringify({ at: Date.now(), detail }))
+  } catch {
+    // ignore
+  }
+}
+
+// Lắng nghe sự kiện đồng bộ trong cùng tab và giữa nhiều tab mở song song trên cùng trình duyệt.
+export function subscribeSitesSynced(handler) {
+  const onLocal = (event) => handler(event.detail ?? null)
+  const onStorage = (event) => {
+    if (event.key !== SITES_SYNCED_STORAGE_KEY || !event.newValue) return
+    try {
+      const parsed = JSON.parse(event.newValue)
+      handler(parsed?.detail ?? null)
+    } catch {
+      handler(null)
+    }
+  }
+  window.addEventListener(SITES_SYNCED_EVENT, onLocal)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(SITES_SYNCED_EVENT, onLocal)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
+// Đồng bộ ngay một chi nhánh: khởi động Merge Agent ở Central và chờ hoàn tất
+// hoặc chạy procedure đồng bộ thủ công khi backend đang ở máy site.
+export async function syncSite(siteId) {
+  const result = await client.post(`/api/sites/${encodeURIComponent(siteId)}/sync`)
+  emitSitesSynced(
+    {
+      siteId,
+      singleSite: true,
+      syncedAt: result?.syncedAt || new Date().toISOString(),
+      totalSites: 1,
+      succeededSites: 1,
+      failedSites: 0,
+      ...result,
+    },
+    Boolean(result?.started || result?.alreadyRunning),
+  )
+  return result
+}
 
 // Đồng bộ tất cả các site chi nhánh cùng lúc và phát sự kiện cập nhật giao diện.
 export async function syncAllSites() {
   const result = await client.post('/api/sites/sync-all')
-  window.dispatchEvent(new CustomEvent(SITES_SYNCED_EVENT, { detail: result }))
+  const stillRunning = (result?.results ?? []).some((item) => item.ok && (item.started || item.alreadyRunning))
+  emitSitesSynced(result, stillRunning)
   return result
 }
 

@@ -18,11 +18,11 @@ import { formatDateTimeSeconds } from '../../utils/format'
 import {
   SITE_STATUS,
   SITE_STATUS_LABEL,
-  SITES_SYNCED_EVENT,
   getSiteConflicts,
   getSites,
   getSyncLog,
   pingSite,
+  subscribeSitesSynced,
   syncAllSites,
   syncSite,
   toggleSiteSchedule,
@@ -194,15 +194,14 @@ export default function SiteStatusPage() {
   }, [reloadSites, reloadLog, reloadConflicts])
 
   useEffect(() => {
-    const onExternalSync = (event) => {
-      if (event.detail) {
-        setSyncAllResult({ ok: true, data: event.detail, error: '' })
+    const onExternalSync = (detail) => {
+      if (detail && Array.isArray(detail.results)) {
+        setSyncAllResult({ ok: true, data: detail, error: '' })
       }
       refreshAll()
       scheduleFollowUpRefresh()
     }
-    window.addEventListener(SITES_SYNCED_EVENT, onExternalSync)
-    return () => window.removeEventListener(SITES_SYNCED_EVENT, onExternalSync)
+    return subscribeSitesSynced(onExternalSync)
   }, [refreshAll, scheduleFollowUpRefresh])
 
   const setTab = (tabId) => {
@@ -334,7 +333,9 @@ export default function SiteStatusPage() {
                   ) : (
                     <TriangleAlert size={16} className="shrink-0 text-warn" />
                   )}
-                  Đã kích hoạt đồng bộ {syncAllResult.data.succeededSites}/{syncAllResult.data.totalSites} site
+                  {(syncAllResult.data.results ?? []).every((item) => !item.ok || (!item.started && !item.alreadyRunning))
+                    ? `Đã đồng bộ xong ${syncAllResult.data.succeededSites}/${syncAllResult.data.totalSites} site`
+                    : `Đã kích hoạt đồng bộ ${syncAllResult.data.succeededSites}/${syncAllResult.data.totalSites} site`}
                 </span>
                 <span className="text-xs font-medium tabular-nums text-ink/70">
                   Thời gian kích hoạt: {formatDateTimeSeconds(syncAllResult.data.syncedAt)}

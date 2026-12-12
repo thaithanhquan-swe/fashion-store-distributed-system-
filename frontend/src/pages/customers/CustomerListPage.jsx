@@ -6,7 +6,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatDate } from '../../utils/format'
 import { listCustomers } from '../../services/customerService'
-import { SITES_SYNCED_EVENT } from '../../services/siteService'
+import { subscribeSitesSynced } from '../../services/siteService'
 import CustomerFormModal from './CustomerFormModal'
 
 // Danh sách khách hàng dùng chung cho cả 3 vai trò (khách hàng dùng chung toàn chuỗi).
@@ -19,8 +19,17 @@ export default function CustomerListPage() {
 
   useEffect(() => {
     const onSynced = () => reload()
-    window.addEventListener(SITES_SYNCED_EVENT, onSynced)
-    return () => window.removeEventListener(SITES_SYNCED_EVENT, onSynced)
+    const unsubscribe = subscribeSitesSynced(onSynced)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') reload()
+    }
+    window.addEventListener('focus', onSynced)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      unsubscribe()
+      window.removeEventListener('focus', onSynced)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [reload])
   const [keyword, setKeyword] = useState('')
   const [status, setStatus] = useState('')

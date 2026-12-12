@@ -27,7 +27,7 @@ import { useAuth } from '../../hooks/useAuth'
 import { BRANCHES } from '../../config/branches'
 import { formatDateTime, formatMoney, STOCK_STATUS, STOCK_STATUS_LABEL } from '../../utils/format'
 import * as inventoryService from '../../services/inventoryService'
-import { SITES_SYNCED_EVENT } from '../../services/siteService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Tồn kho dùng chung cho staff, manager và admin.
 // Staff và manager chỉ thấy chi nhánh của mình, admin xem toàn chuỗi.
@@ -113,10 +113,21 @@ export default function InventoryPage() {
 
   useEffect(() => {
     const refresh = () => setReload((v) => v + 1)
-    window.addEventListener(SITES_SYNCED_EVENT, refresh)
-    const timer = isAdmin ? setInterval(refresh, 20000) : null
+    const unsubscribe = subscribeSitesSynced(refresh)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = isAdmin
+      ? setInterval(() => {
+          if (document.visibilityState === 'visible') refresh()
+        }, 20000)
+      : null
     return () => {
-      window.removeEventListener(SITES_SYNCED_EVENT, refresh)
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
       if (timer) clearInterval(timer)
     }
   }, [isAdmin])

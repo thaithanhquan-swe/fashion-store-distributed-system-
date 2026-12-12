@@ -15,7 +15,7 @@ import {
 import { Badge, Button, Card, Spinner, StatCard } from '../../components/ui'
 import { formatMoney, STOCK_STATUS, STOCK_STATUS_LABEL } from '../../utils/format'
 import * as dashboardService from '../../services/dashboardService'
-import { SITES_SYNCED_EVENT } from '../../services/siteService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Tổng quan Admin: doanh thu, tồn kho và xếp hạng trên toàn chuỗi.
 
@@ -62,10 +62,19 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     const refresh = () => setVersion((v) => v + 1)
-    window.addEventListener(SITES_SYNCED_EVENT, refresh)
-    const timer = setInterval(refresh, 20000)
+    const unsubscribe = subscribeSitesSynced(refresh)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh()
+    }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', onVisible)
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh()
+    }, 20000)
     return () => {
-      window.removeEventListener(SITES_SYNCED_EVENT, refresh)
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', onVisible)
       clearInterval(timer)
     }
   }, [])
