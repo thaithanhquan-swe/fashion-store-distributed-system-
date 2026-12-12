@@ -128,13 +128,25 @@ export async function checkFragmentation({ productId = 'SP001' } = {}) {
 
 // Chuyển tồn kho liên chi nhánh bằng giao dịch phân tán 2PC / MSDTC.
 export async function transferStock2PC({ fromBranchId, toBranchId, productId, quantity, simulateRollback = false }) {
-  return client.post('/api/sites/transfer-stock', {
+  const result = await client.post('/api/sites/transfer-stock', {
     fromBranchId,
     toBranchId,
     productId,
     quantity,
     simulateRollback,
   })
+  if (!simulateRollback && result?.committed) {
+    emitSitesSynced(
+      {
+        transfer: true,
+        fromSiteId: result.fromSiteId,
+        toSiteId: result.toSiteId,
+        syncedAt: result.executedAt || new Date().toISOString(),
+      },
+      false,
+    )
+  }
+  return result
 }
 
 // Mô phỏng tranh chấp ghi (blocking/lock) trên TonKho và chụp DMV sys.dm_exec_requests.
@@ -144,4 +156,32 @@ export async function runConcurrencyDemo({ branchId, productId, holdSeconds = 5 
     productId,
     holdSeconds,
   })
+}
+
+// 4 Stored Procedure phân tán trên HoaDon (database/distributed-sp.sql):
+// 1) sp_DanhSachHoaDon_ToanBo (UNION ALL 3 site)
+export async function listDistributedInvoices() {
+  return client.get('/api/sites/distributed-invoices')
+}
+
+// 2) sp_TimHoaDon @MaHoaDon (tìm xuyên site local -> Q1 -> Q7 -> Thủ Đức)
+export async function searchDistributedInvoice(invoiceId) {
+  return client.get(`/api/sites/distributed-invoices/search${buildQuery({ invoiceId })}`)
+}
+
+// 3) sp_CapNhatHoaDon @MaHoaDon, @TrangThai
+export async function updateDistributedInvoiceStatus(invoiceId, status) {
+  const result = await client.put(
+    `/api/sites/distributed-invoices/${encodeURIComponent(invoiceId)}/status`,
+    { status },
+  )
+  emitSitesSynced({ invoiceAction: 'UPDATE', invoiceId, syncedAt: result?.executedAt || new Date().toISOString() }, false)
+  return result
+}
+
+// 4) sp_XoaHoaDon @MaHoaDon
+export async function deleteDistributedInvoice(invoiceId) {
+  const result = await client.delete(`/api/sites/distributed-invoices/${encodeURIComponent(invoiceId)}`)
+  emitSitesSynced({ invoiceAction: 'DELETE', invoiceId, syncedAt: result?.executedAt || new Date().toISOString() }, false)
+  return result
 }

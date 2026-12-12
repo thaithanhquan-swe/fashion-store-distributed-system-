@@ -6,16 +6,27 @@ import { useAsyncData } from '../../hooks/useAsyncData'
 import { getProducts } from '../../services/productService'
 import { checkFragmentation, runConcurrencyDemo } from '../../services/siteService'
 import { formatDateTimeSeconds } from '../../utils/format'
+import DistributedInvoiceSpSection from './DistributedInvoiceSpSection'
 
-// Kiểm chứng phân mảnh (Đầy đủ, Tách biệt, Tái thiết), truy vấn phân tán 3 site và mô phỏng khóa Concurrency.
+// Ba bài thực nghiệm CSDL phân tán tách rõ:
+// 1) Kiểm chứng Phân mảnh (Đầy đủ · Tách biệt · Tái thiết)
+// 2) Truy vấn phân tán xuyên 3 site (Distributed Query · UNION ALL)
+// 3) Mô phỏng Tranh chấp Ghi đồng thời (Concurrency Blocking & Lock)
 export default function DistributedLabTab() {
   const { data: products } = useAsyncData(getProducts, [])
 
-  const [fragProductId, setFragProductId] = useState('SP001')
+  // 1) Kiểm chứng phân mảnh
   const [fragLoading, setFragLoading] = useState(false)
   const [fragError, setFragError] = useState('')
   const [fragResult, setFragResult] = useState(null)
 
+  // 2) Truy vấn phân tán tồn kho theo sản phẩm
+  const [queryProductId, setQueryProductId] = useState('SP001')
+  const [queryLoading, setQueryLoading] = useState(false)
+  const [queryError, setQueryError] = useState('')
+  const [queryResult, setQueryResult] = useState(null)
+
+  // 3) Mô phỏng khóa Concurrency
   const [lockBranchId, setLockBranchId] = useState('CN2')
   const [lockProductId, setLockProductId] = useState('SP001')
   const [holdSeconds, setHoldSeconds] = useState('5')
@@ -32,12 +43,25 @@ export default function DistributedLabTab() {
     setFragLoading(true)
     setFragError('')
     try {
-      const res = await checkFragmentation({ productId: fragProductId })
+      const res = await checkFragmentation({ productId: queryProductId })
       setFragResult(res)
     } catch (err) {
       setFragError(err.message)
     } finally {
       setFragLoading(false)
+    }
+  }
+
+  const handleRunDistributedQuery = async () => {
+    setQueryLoading(true)
+    setQueryError('')
+    try {
+      const res = await checkFragmentation({ productId: queryProductId })
+      setQueryResult(res)
+    } catch (err) {
+      setQueryError(err.message)
+    } finally {
+      setQueryLoading(false)
     }
   }
 
@@ -102,10 +126,21 @@ export default function DistributedLabTab() {
   ]
 
   const stockColumns = [
-    { key: 'name', header: 'Site', render: (r) => <span className="font-semibold">{r.name} ({r.branchId})</span> },
+    {
+      key: 'name',
+      header: 'Site (Linked Server)',
+      render: (r) => (
+        <div>
+          <span className="font-semibold text-ink">{r.name}</span>
+          <span className="ml-1.5 text-xs text-ink/50">
+            ({r.siteId} · {r.branchId})
+          </span>
+        </div>
+      ),
+    },
     {
       key: 'siteQuantity',
-      header: 'Tồn trực tiếp tại Site (Linked Server)',
+      header: 'Tồn trực tiếp tại Site',
       align: 'right',
       render: (r) => (
         <span className="font-semibold tabular-nums">
@@ -125,28 +160,36 @@ export default function DistributedLabTab() {
     },
   ]
 
+  const queryStocks = queryResult?.productStocks ?? []
+  const allQueryReachable = queryStocks.length > 0 && queryStocks.every((s) => s.reachable)
+  const totalSiteStock = queryStocks.reduce((sum, s) => sum + (s.reachable && s.siteQuantity != null ? s.siteQuantity : 0), 0)
+  const totalCentralStock = queryStocks.reduce((sum, s) => sum + (s.centralQuantity ?? 0), 0)
+  const activeQueryProductId = queryResult?.productId || queryProductId
+
+  const unionSqlPreview = `SELECT 'SITE_Q1' AS Site, MaChiNhanh, MaSanPham, SoLuongTon FROM [SITE_Q1].[Fashion_Store].[dbo].[TonKho] WHERE MaSanPham = '${activeQueryProductId}'
+UNION ALL
+SELECT 'SITE_Q7' AS Site, MaChiNhanh, MaSanPham, SoLuongTon FROM [SITE_Q7].[Fashion_Store].[dbo].[TonKho] WHERE MaSanPham = '${activeQueryProductId}'
+UNION ALL
+SELECT 'SITE_THUDUC' AS Site, MaChiNhanh, MaSanPham, SoLuongTon FROM [SITE_THUDUC].[Fashion_Store].[dbo].[TonKho] WHERE MaSanPham = '${activeQueryProductId}';`
+
   return (
     <div className="space-y-6">
       <Card
-        title="1. Kiểm chứng Phân mảnh & Truy vấn phân tán xuyên 3 site"
+        title="1. Kiểm chứng Phân mảnh ngang & dẫn xuất (Đầy đủ · Tách biệt · Tái thiết)"
         action={
           <Button icon={SearchCheck} loading={fragLoading} onClick={handleCheckFragmentation}>
-            Chạy kiểm chứng ngay
+            Kiểm chứng phân mảnh 3 site
           </Button>
         }
       >
         <p className="mb-4 text-sm text-ink/60">
-          Gửi truy vấn trực tiếp tới 3 Linked Server (<code className="rounded bg-ink/5 px-1">SITE_Q1</code>,{' '}
-          <code className="rounded bg-ink/5 px-1">SITE_Q7</code>,{' '}
-          <code className="rounded bg-ink/5 px-1">SITE_THUDUC</code>) và đối chiếu với Central để chứng minh tính{' '}
-          <strong>Đầy đủ · Tách biệt · Tái thiết</strong> và truy vấn <code className="rounded bg-ink/5 px-1">UNION ALL</code>.
+          Đếm trực tiếp số dòng các bảng phân mảnh (<code className="rounded bg-ink/5 px-1">TonKho</code>,{' '}
+          <code className="rounded bg-ink/5 px-1">HoaDon</code>,{' '}
+          <code className="rounded bg-ink/5 px-1">ChiTietHoaDon</code>,{' '}
+          <code className="rounded bg-ink/5 px-1">NhanVien</code>) và bảng dùng chung (
+          <code className="rounded bg-ink/5 px-1">KhachHang</code>) trên cả 3 Linked Server, đối chiếu với tổng dữ liệu
+          3 chi nhánh (<code className="rounded bg-ink/5 px-1">CN1–CN3</code>) tại Central.
         </p>
-
-        <div className="mb-4 max-w-sm">
-          <Field label="Sản phẩm kiểm tra truy vấn phân tán UNION ALL">
-            <Select value={fragProductId} onChange={(e) => setFragProductId(e.target.value)} options={productOptions} />
-          </Field>
-        </div>
 
         {fragError && (
           <div role="alert" className="mb-4 flex items-center gap-2 rounded-lg bg-bad/10 px-3 py-2.5 text-sm font-medium text-bad">
@@ -154,7 +197,7 @@ export default function DistributedLabTab() {
           </div>
         )}
 
-        {fragLoading && !fragResult && <Spinner label="Đang truy vấn 3 site..." />}
+        {fragLoading && !fragResult && <Spinner label="Đang kiểm tra 3 site..." />}
 
         {fragResult && (
           <div className="space-y-4">
@@ -174,19 +217,67 @@ export default function DistributedLabTab() {
             </div>
 
             <DataTable columns={fragColumns} rows={fragRows} rowKey="siteId" pageSize={6} />
+          </div>
+        )}
+      </Card>
 
-            <div>
-              <h3 className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-ink/60">
-                <Database size={14} /> Đối chiếu tồn kho mã {fragResult.productId}{' '}
-                {fragResult.productName ? `(${fragResult.productName})` : ''} trên 3 Linked Server
-              </h3>
-              <DataTable columns={stockColumns} rows={fragResult.productStocks} rowKey="siteId" pageSize={5} />
+      <Card title="2A. Truy vấn phân tán tồn kho xuyên 3 site (Distributed Query · UNION ALL)">
+        <p className="mb-4 text-sm text-ink/60">
+          Chọn một sản phẩm để truy vấn 4 phần trực tiếp qua 3 Linked Server (
+          <code className="rounded bg-ink/5 px-1">SITE_Q1</code>,{' '}
+          <code className="rounded bg-ink/5 px-1">SITE_Q7</code>,{' '}
+          <code className="rounded bg-ink/5 px-1">SITE_THUDUC</code>) lấy tồn kho thời gian thực tại từng chi nhánh và
+          so khớp với Central.
+        </p>
+
+        <div className="mb-4 flex flex-wrap items-end gap-3">
+          <div className="min-w-[260px] flex-1 max-w-md">
+            <Field label="Sản phẩm cần truy vấn tồn kho xuyên 3 site">
+              <Select value={queryProductId} onChange={(e) => setQueryProductId(e.target.value)} options={productOptions} />
+            </Field>
+          </div>
+          <Button icon={Database} loading={queryLoading} onClick={handleRunDistributedQuery}>
+            Truy vấn tồn kho 3 site
+          </Button>
+        </div>
+
+        {queryError && (
+          <div role="alert" className="mb-4 flex items-center gap-2 rounded-lg bg-bad/10 px-3 py-2.5 text-sm font-medium text-bad">
+            <TriangleAlert size={16} className="shrink-0" /> {queryError}
+          </div>
+        )}
+
+        {queryLoading && !queryResult && <Spinner label="Đang truy vấn Linked Server..." />}
+
+        {queryResult && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={allQueryReachable && totalSiteStock === totalCentralStock ? 'ok' : 'warn'}>
+                Tổng tồn trực tiếp 3 site: {totalSiteStock} · Central: {totalCentralStock}
+              </Badge>
+              <span className="text-xs font-medium text-ink/70">
+                {queryResult.productId} {queryResult.productName ? `— ${queryResult.productName}` : ''}
+              </span>
+              <span className="ml-auto text-xs tabular-nums text-ink/50">
+                Truy vấn lúc: {formatDateTimeSeconds(queryResult.checkedAt)}
+              </span>
+            </div>
+
+            <DataTable columns={stockColumns} rows={queryStocks} rowKey="siteId" pageSize={5} />
+
+            <div className="rounded-xl border border-ink/10 bg-bg p-3">
+              <p className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-ink/50">
+                Câu truy vấn phân tán 4 phần tương ứng (Linked Server · UNION ALL)
+              </p>
+              <pre className="overflow-x-auto text-xs leading-relaxed text-ink/80">{unionSqlPreview}</pre>
             </div>
           </div>
         )}
       </Card>
 
-      <Card title="2. Mô phỏng Tranh chấp Ghi đồng thời (Concurrency Blocking & Lock)">
+      <DistributedInvoiceSpSection />
+
+      <Card title="3. Mô phỏng Tranh chấp Ghi đồng thời (Concurrency Blocking & Lock)">
         <p className="mb-4 text-sm text-ink/60">
           Mở song song 2 phiên SQL trên <code className="rounded bg-ink/5 px-1">Fashion_Central</code>: Phiên A giữ{' '}
           <code className="rounded bg-ink/5 px-1">ROWLOCK</code> trên dòng <code className="rounded bg-ink/5 px-1">TonKho</code>,

@@ -37,7 +37,7 @@ const TABS = [
   { id: 'sync', label: 'Kết nối & Đồng bộ' },
   { id: 'conflicts', label: 'Xung đột Merge' },
   { id: 'transfer', label: 'Chuyển kho 2PC (MSDTC)' },
-  { id: 'lab', label: 'Phân mảnh & Concurrency' },
+  { id: 'lab', label: 'Phân mảnh · Truy vấn · Concurrency' },
 ]
 
 // "2 phút trước", "vừa xong"
