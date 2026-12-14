@@ -4,6 +4,7 @@ import { Card, DataTable, Select, Spinner, StatCard } from '../../components/ui'
 import { BRANCHES } from '../../config/branches'
 import { formatMoney } from '../../utils/format'
 import * as statisticsService from '../../services/statisticsService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Doanh số bán hàng theo nhân viên trên toàn chuỗi.
 
@@ -16,16 +17,17 @@ const PERIOD_OPTIONS = [
 export default function EmployeeSalesPage() {
   const [days, setDays] = useState('30')
   const [branchFilter, setBranchFilter] = useState('')
+  const [reload, setReload] = useState(0)
   const [result, setResult] = useState({ key: '', rows: [], error: '' })
 
-  const requestKey = `employee-sales|${days}|${branchFilter}`
+  const requestKey = `employee-sales|${days}|${branchFilter}|${reload}`
   const loading = result.key !== requestKey
   const rows = result.rows
   const error = result.error
 
   useEffect(() => {
     let alive = true
-    const key = `employee-sales|${days}|${branchFilter}`
+    const key = `employee-sales|${days}|${branchFilter}|${reload}`
     const period = Number(days)
     statisticsService
       .getEmployeeSales({ branchId: branchFilter || null, days: period })
@@ -38,7 +40,11 @@ export default function EmployeeSalesPage() {
     return () => {
       alive = false
     }
-  }, [days, branchFilter])
+  }, [days, branchFilter, reload])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => setReload((v) => v + 1))
+  }, [])
 
   const totalRevenue = useMemo(() => rows.reduce((sum, row) => sum + row.revenue, 0), [rows])
   const totalOrders = useMemo(() => rows.reduce((sum, row) => sum + row.orders, 0), [rows])

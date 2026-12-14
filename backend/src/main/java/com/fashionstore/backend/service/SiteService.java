@@ -2,7 +2,10 @@ package com.fashionstore.backend.service;
 
 import com.fashionstore.backend.dto.response.SitePingResponse;
 import com.fashionstore.backend.dto.response.SiteResponse;
+import com.fashionstore.backend.dto.response.SiteScheduleResponse;
 import com.fashionstore.backend.dto.response.SiteSummaryResponse;
+import com.fashionstore.backend.dto.response.SiteSyncAllResponse;
+import com.fashionstore.backend.dto.response.SiteSyncAllResponse.SiteSyncItemResult;
 import com.fashionstore.backend.dto.response.SiteSyncLogResponse;
 import com.fashionstore.backend.dto.response.SiteSyncResponse;
 import com.fashionstore.backend.exception.AppException;
@@ -25,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -53,6 +57,11 @@ public class SiteService {
     static final int PING_TIMEOUT_SECONDS = 3;
     static final int TCP_PRECHECK_TIMEOUT_MS = 600;
     static final long CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(10);
+    static final long SYNC_WAIT_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(25);
+    static final long SYNC_POLL_INTERVAL_MILLIS = 400L;
+    static final int SESSION_STATUS_SUCCEEDED = 2;
+    static final int SESSION_STATUS_IDLE = 4;
+    static final int SESSION_STATUS_FAILED = 6;
     static final String CENTRAL = "CENTRAL";
     static final String STATUS_ONLINE = "ONLINE";
     static final String STATUS_DEGRADED = "DEGRADED";
@@ -115,7 +124,13 @@ public class SiteService {
                 .mapToInt(Integer::intValue)
                 .sum();
         String status = offline > 0 ? STATUS_OFFLINE : degraded > 0 ? STATUS_DEGRADED : STATUS_ONLINE;
-        return new SiteSummaryResponse(status, offline, degraded, pending, cached.centralRole());
+        LocalDateTime lastSyncAt = relevant.stream()
+                .filter(site -> "branch".equals(site.kind()))
+                .map(SiteResponse::lastSyncAt)
+                .filter(Objects::nonNull)
+                .max(LocalDateTime::compareTo)
+                .orElse(null);
+        return new SiteSummaryResponse(status, offline, degraded, pending, cached.centralRole(), lastSyncAt);
     }
 
     public SitePingResponse pingSite(String siteId) {
@@ -137,13 +152,148 @@ public class SiteService {
         if (!ping.ok()) {
             throw new AppException(ErrorCode.SITE_UNREACHABLE);
         }
-        if (isCentralRole()) {
+        try {
+            return syncNode(node, isCentralRole());
+        } finally {
+            cachedSites.set(null);
+        }
+    }
+
+    public SiteScheduleResponse toggleSchedule(String siteId, boolean enabled) {
+        if (!isCentralRole()) {
+            throw new AppException(ErrorCode.DISTRIBUTED_CENTRAL_ONLY);
+        }
+        SiteNode node = findNode(siteId);
+        if ("central".equals(node.kind()) || node.publication() == null) {
+            throw new AppException(ErrorCode.SITE_CANNOT_SYNC);
+        }
+        cachedSites.set(null);
+        try (Connection connection = dataSource.getConnection()) {
+            AgentInfo agent = readAgents(connection).stream()
+                    .filter(item -> node.publication().equalsIgnoreCase(item.publication()))
+                    .findFirst()
+                    .orElse(null);
+            if (agent == null) {
+                throw new AppException(ErrorCode.SITE_SYNC_FAILED);
+            }
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "EXEC msdb.dbo.sp_update_job @job_id = ?, @enabled = ?")) {
+                statement.setString(1, agent.jobId());
+                statement.setInt(2, enabled ? 1 : 0);
+                statement.execute();
+            }
+            String msg = enabled
+                    ? "Đã bật lại đồng bộ tự động (Merge Agent)"
+                    : "Đã tạm dừng đồng bộ tự động (để test Conflict / Offline)";
+            return new SiteScheduleResponse(node.siteId(), node.publication(), enabled, msg);
+        } catch (SQLException exception) {
+            log.error("Không thay đổi được trạng thái job đồng bộ cho {}", node.siteId(), exception);
+            throw new AppException(ErrorCode.SITE_SYNC_FAILED);
+        }
+    }
+
+    public SiteSyncAllResponse syncAllSites() {
+        cachedSites.set(null);
+        Environment environment;
+        try {
+            environment = readEnvironment();
+        } catch (SQLException exception) {
+            log.error("Không đọc được môi trường site", exception);
+            throw new AppException(ErrorCode.SITE_MONITORING_FAILED);
+        }
+
+        boolean centralRole = environment.centralRole();
+        List<SiteNode> branchNodes = buildNodes(environment, centralRole).stream()
+                .filter(node -> "branch".equals(node.kind()))
+                .toList();
+
+        List<Future<SiteSyncItemResult>> futures = branchNodes.stream()
+                .map(node -> pingExecutor.submit(() -> syncOneSafely(node, centralRole)))
+                .toList();
+
+        List<SiteSyncItemResult> results = new ArrayList<>(branchNodes.size());
+        for (int i = 0; i < branchNodes.size(); i++) {
+            SiteNode node = branchNodes.get(i);
+            results.add(awaitSyncItem(node, futures.get(i)));
+        }
+
+        cachedSites.set(null);
+        int succeeded = (int) results.stream().filter(SiteSyncItemResult::ok).count();
+        int failed = results.size() - succeeded;
+        return new SiteSyncAllResponse(LocalDateTime.now(), results.size(), succeeded, failed, results);
+    }
+
+    private SiteSyncItemResult syncOneSafely(SiteNode node, boolean centralRole) {
+        try {
+            PingResult ping = pingNow(node);
+            if (!ping.ok()) {
+                return new SiteSyncItemResult(
+                        node.siteId(), node.name(), false, false, false, 0, LocalDateTime.now(),
+                        ErrorCode.SITE_UNREACHABLE.getMessage());
+            }
+            SiteSyncResponse res = syncNode(node, centralRole);
+            String msg;
+            if (res.alreadyRunning()) {
+                msg = "Đang đồng bộ";
+            } else if (res.started()) {
+                msg = res.records() > 0
+                        ? String.format("Đã kích hoạt đồng bộ (%d thay đổi)", res.records())
+                        : "Đã kích hoạt đồng bộ";
+            } else {
+                msg = res.records() > 0
+                        ? String.format("Đã đồng bộ %d thay đổi", res.records())
+                        : "Đã đồng bộ xong";
+            }
+            return new SiteSyncItemResult(
+                    node.siteId(),
+                    node.name(),
+                    true,
+                    res.started(),
+                    res.alreadyRunning(),
+                    res.records(),
+                    res.syncedAt(),
+                    msg);
+        } catch (AppException exception) {
+            return new SiteSyncItemResult(
+                    node.siteId(), node.name(), false, false, false, 0, LocalDateTime.now(),
+                    exception.getMessage());
+        } catch (RuntimeException exception) {
+            log.error("Đồng bộ site {} thất bại", node.siteId(), exception);
+            return new SiteSyncItemResult(
+                    node.siteId(), node.name(), false, false, false, 0, LocalDateTime.now(),
+                    ErrorCode.SITE_SYNC_FAILED.getMessage());
+        }
+    }
+
+    private SiteSyncItemResult awaitSyncItem(SiteNode node, Future<SiteSyncItemResult> future) {
+        try {
+            return future.get(35, TimeUnit.SECONDS);
+        } catch (TimeoutException exception) {
+            future.cancel(true);
+            return new SiteSyncItemResult(
+                    node.siteId(), node.name(), false, false, false, 0, LocalDateTime.now(),
+                    "Hết thời gian chờ đồng bộ");
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            return new SiteSyncItemResult(
+                    node.siteId(), node.name(), false, false, false, 0, LocalDateTime.now(),
+                    "Bị gián đoạn khi đồng bộ");
+        } catch (ExecutionException exception) {
+            return new SiteSyncItemResult(
+                    node.siteId(), node.name(), false, false, false, 0, LocalDateTime.now(),
+                    ErrorCode.SITE_SYNC_FAILED.getMessage());
+        }
+    }
+
+    private SiteSyncResponse syncNode(SiteNode node, boolean centralRole) {
+        if (centralRole) {
             return startMergeAgent(node);
         }
         return runLocalSync(node);
     }
 
-    // Central: khởi động job Merge Agent của đúng publication/site.
+    // Central: khởi động job Merge Agent của đúng publication/site và chờ hoàn tất
+    // để dữ liệu (hóa đơn, tồn kho, khách hàng) có mặt ngay trên Central trước khi trả về.
     private SiteSyncResponse startMergeAgent(SiteNode node) {
         try (Connection connection = dataSource.getConnection()) {
             AgentInfo agent = readAgents(connection).stream()
@@ -155,17 +305,194 @@ public class SiteService {
                 throw new AppException(ErrorCode.SITE_SYNC_FAILED);
             }
 
-            int pending = readPendingByPublication(connection).getOrDefault(node.publication(), 0);
-            try (PreparedStatement statement = connection.prepareStatement(
-                    "EXEC msdb.dbo.sp_start_job @job_id = ?")) {
-                statement.setString(1, agent.jobId());
-                statement.execute();
+            int pending = 0;
+            try {
+                pending = readPendingByPublication(connection).getOrDefault(node.publication(), 0);
+            } catch (SQLException exception) {
+                log.debug("Không đọc được số thay đổi chờ cho {}: {}", node.siteId(), exception.getMessage());
             }
-            return new SiteSyncResponse(pending, true);
+
+            int beforeSessionId = readLatestSession(connection, agent.name())
+                    .map(Session::sessionId)
+                    .orElse(0);
+            JobActivity beforeActivity = readLatestJobActivity(connection, agent.jobId());
+            boolean alreadyRunning = startAgentJob(connection, agent.jobId());
+            return waitForMergeAgentCompletion(
+                    connection, node, agent, beforeSessionId, beforeActivity, alreadyRunning, pending);
         } catch (SQLException exception) {
             log.error("Không khởi động được Merge Agent cho {}", node.siteId(), exception);
             throw new AppException(ErrorCode.SITE_SYNC_FAILED);
         }
+    }
+
+    private boolean startAgentJob(Connection connection, String jobId) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "EXEC msdb.dbo.sp_start_job @job_id = ?")) {
+            statement.setString(1, jobId);
+            statement.execute();
+            return false;
+        } catch (SQLException exception) {
+            if (isJobAlreadyRunning(exception)) {
+                return true;
+            }
+            throw exception;
+        }
+    }
+
+    private SiteSyncResponse waitForMergeAgentCompletion(
+            Connection connection,
+            SiteNode node,
+            AgentInfo agent,
+            int initialBeforeSessionId,
+            JobActivity initialBeforeActivity,
+            boolean initialAlreadyRunning,
+            int pending) throws SQLException {
+        int beforeSessionId = initialBeforeSessionId;
+        JobActivity beforeActivity = initialBeforeActivity;
+        boolean alreadyRunning = initialAlreadyRunning;
+        boolean retriggeredAfterInFlight = false;
+        long startedNanos = System.nanoTime();
+        long deadlineNanos = startedNanos + TimeUnit.MILLISECONDS.toNanos(SYNC_WAIT_TIMEOUT_MILLIS);
+
+        while (System.nanoTime() < deadlineNanos) {
+            try {
+                Thread.sleep(SYNC_POLL_INTERVAL_MILLIS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                return new SiteSyncResponse(pending, true, alreadyRunning, LocalDateTime.now());
+            }
+
+            Session latest = readLatestSession(connection, agent.name()).orElse(null);
+            JobActivity activity = readLatestJobActivity(connection, agent.jobId());
+
+            if (!alreadyRunning) {
+                if (latest != null && latest.sessionId() > beforeSessionId) {
+                    if (isSessionFailed(latest)) {
+                        log.error("Merge Agent cho {} thất bại: {}", node.siteId(), latest.lastMessage());
+                        throw new AppException(ErrorCode.SITE_SYNC_FAILED);
+                    }
+                    if (isSessionCompleted(latest)) {
+                        return new SiteSyncResponse(
+                                sessionRecords(latest),
+                                false,
+                                false,
+                                latest.endTime() != null ? latest.endTime() : LocalDateTime.now());
+                    }
+                }
+                if (hasNewCompletedJobRun(beforeActivity, activity)) {
+                    Session finalSession = readLatestSession(connection, agent.name()).orElse(latest);
+                    if (finalSession != null && finalSession.sessionId() > beforeSessionId) {
+                        if (isSessionFailed(finalSession)) {
+                            log.error("Merge Agent cho {} thất bại: {}", node.siteId(), finalSession.lastMessage());
+                            throw new AppException(ErrorCode.SITE_SYNC_FAILED);
+                        }
+                        return new SiteSyncResponse(
+                                sessionRecords(finalSession),
+                                false,
+                                false,
+                                finalSession.endTime() != null ? finalSession.endTime() : LocalDateTime.now());
+                    }
+                    return new SiteSyncResponse(pending, false, false, LocalDateTime.now());
+                }
+                continue;
+            }
+
+            // Job đang chạy sẵn khi bấm đồng bộ: chờ phiên đang chạy kết thúc,
+            // sau đó kích hoạt thêm 1 lượt mới để chắc chắn lấy đủ hóa đơn vừa tạo.
+            if (activity != null && !activity.running()) {
+                if (!retriggeredAfterInFlight) {
+                    beforeSessionId = latest != null ? Math.max(beforeSessionId, latest.sessionId()) : beforeSessionId;
+                    beforeActivity = activity;
+                    retriggeredAfterInFlight = true;
+                    alreadyRunning = startAgentJob(connection, agent.jobId());
+                    continue;
+                }
+                int records = (latest != null && latest.sessionId() > beforeSessionId)
+                        ? sessionRecords(latest)
+                        : pending;
+                return new SiteSyncResponse(records, false, false, LocalDateTime.now());
+            }
+
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
+            if (activity == null && elapsedMillis >= 1500L && latest != null && isSessionCompleted(latest)) {
+                return new SiteSyncResponse(
+                        sessionRecords(latest),
+                        false,
+                        false,
+                        latest.endTime() != null ? latest.endTime() : LocalDateTime.now());
+            }
+        }
+
+        return new SiteSyncResponse(pending, true, alreadyRunning, LocalDateTime.now());
+    }
+
+    private java.util.Optional<Session> readLatestSession(Connection connection, String agentName) {
+        try {
+            return readSessions(connection, agentName).stream()
+                    .max(Comparator.comparingInt(Session::sessionId));
+        } catch (SQLException exception) {
+            log.debug("Không đọc được phiên Merge Agent mới nhất cho {}: {}", agentName, exception.getMessage());
+            return java.util.Optional.empty();
+        }
+    }
+
+    private JobActivity readLatestJobActivity(Connection connection, String jobId) {
+        String sql = "SELECT TOP 1 a.start_execution_date, a.stop_execution_date "
+                + "FROM msdb.dbo.sysjobactivity a "
+                + "WHERE a.job_id = CONVERT(uniqueidentifier, ?) "
+                + "AND a.session_id = (SELECT MAX(session_id) FROM msdb.dbo.syssessions) "
+                + "ORDER BY a.start_execution_date DESC";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, jobId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    return new JobActivity(null, null);
+                }
+                return new JobActivity(
+                        toLocalDateTime(resultSet.getTimestamp("start_execution_date")),
+                        toLocalDateTime(resultSet.getTimestamp("stop_execution_date")));
+            }
+        } catch (SQLException exception) {
+            log.debug("Không đọc được trạng thái SQL Agent job {}: {}", jobId, exception.getMessage());
+            return null;
+        }
+    }
+
+    static boolean isSessionCompleted(Session session) {
+        return session != null
+                && (session.status() == SESSION_STATUS_SUCCEEDED || session.status() == SESSION_STATUS_IDLE);
+    }
+
+    static boolean isSessionFailed(Session session) {
+        return session != null && session.status() == SESSION_STATUS_FAILED;
+    }
+
+    static int sessionRecords(Session session) {
+        if (session == null) {
+            return 0;
+        }
+        return Math.max(0, session.uploadedCommands() + session.downloadedCommands());
+    }
+
+    static boolean hasNewCompletedJobRun(JobActivity before, JobActivity current) {
+        if (current == null || current.startDate() == null || current.stopDate() == null) {
+            return false;
+        }
+        if (before == null || before.startDate() == null) {
+            return true;
+        }
+        if (current.startDate().isAfter(before.startDate())) {
+            return true;
+        }
+        return before.stopDate() != null && current.stopDate().isAfter(before.stopDate());
+    }
+
+    private static boolean isJobAlreadyRunning(SQLException exception) {
+        if (exception.getErrorCode() == 22022) {
+            return true;
+        }
+        String message = exception.getMessage();
+        return message != null && message.toLowerCase(Locale.ROOT).contains("already running");
     }
 
     // Site: chạy đồng bộ thủ công qua linked server CENTRAL (fallback của Merge Replication).
@@ -191,7 +518,7 @@ public class SiteService {
                 statement.execute("EXEC dbo.sp_DongBoNhanVien_TaiKhoan");
                 statement.execute("EXEC dbo.sp_DongBoHoaDon");
             }
-            return new SiteSyncResponse(records, false);
+            return new SiteSyncResponse(records, false, false, LocalDateTime.now());
         } catch (SQLException exception) {
             log.error("Đồng bộ thủ công tại {} thất bại", node.siteId(), exception);
             throw new AppException(ErrorCode.SITE_SYNC_FAILED);
@@ -273,12 +600,14 @@ public class SiteService {
             PingResult ping = awaitPing(pings.get(index));
             Integer pending = null;
             LocalDateTime lastSyncAt = null;
+            Boolean autoSyncEnabled = null;
             if (monitoring.available() && node.publication() != null) {
                 if (monitoring.pendingByPublication() != null) {
                     pending = monitoring.pendingByPublication().getOrDefault(node.publication(), 0);
                 }
                 Session latest = monitoring.latestByPublication().get(node.publication());
                 lastSyncAt = latest == null ? null : latest.endTime() != null ? latest.endTime() : latest.startTime();
+                autoSyncEnabled = monitoring.enabledByPublication().get(node.publication());
             }
 
             String status = !ping.ok() ? STATUS_OFFLINE
@@ -293,7 +622,8 @@ public class SiteService {
                     status,
                     ping.ok() ? ping.latencyMs() : null,
                     lastSyncAt,
-                    pendingValue));
+                    pendingValue,
+                    autoSyncEnabled));
         }
 
         // Central hiển thị lần tổng hợp gần nhất = lần đồng bộ mới nhất của các site.
@@ -306,7 +636,7 @@ public class SiteService {
         List<SiteResponse> result = sites.stream()
                 .map(site -> "central".equals(site.kind())
                         ? new SiteResponse(site.siteId(), site.name(), site.kind(), site.branchId(), site.host(),
-                                site.status(), site.latencyMs(), centralLastSync, 0)
+                                site.status(), site.latencyMs(), centralLastSync, 0, null)
                         : site)
                 .toList();
         return new CachedSites(System.nanoTime() + CACHE_TTL_NANOS, centralRole, result);
@@ -477,7 +807,9 @@ public class SiteService {
         try (Connection connection = dataSource.getConnection()) {
             List<AgentInfo> agents = readAgents(connection);
             Map<String, Session> latestByPublication = new HashMap<>();
+            Map<String, Boolean> enabledByPublication = new HashMap<>();
             for (AgentInfo agent : agents) {
+                enabledByPublication.put(agent.publication(), agent.enabled());
                 Session latest = readSessions(connection, agent.name()).stream()
                         .max(Comparator.comparing(Session::startTime,
                                 Comparator.nullsFirst(Comparator.naturalOrder())))
@@ -493,7 +825,7 @@ public class SiteService {
                 // Thiếu quyền đọc số thay đổi chờ không nên làm mất luôn lần đồng bộ gần nhất.
                 log.debug("Không đọc được số thay đổi chờ: {}", exception.getMessage());
             }
-            return new Monitoring(true, latestByPublication, pending);
+            return new Monitoring(true, latestByPublication, enabledByPublication, pending);
         } catch (SQLException exception) {
             log.debug("Không đọc được metadata replication: {}", exception.getMessage());
             return Monitoring.unavailable();
@@ -501,9 +833,12 @@ public class SiteService {
     }
 
     private List<AgentInfo> readAgents(Connection connection) throws SQLException {
-        String sql = "SELECT name, publication, publisher_db, "
-                + "CONVERT(varchar(36), CONVERT(uniqueidentifier, job_id)) AS job_id "
-                + "FROM distribution.dbo.MSmerge_agents WHERE local_job = 1";
+        String sql = "SELECT a.name, a.publication, a.publisher_db, "
+                + "CONVERT(varchar(36), CONVERT(uniqueidentifier, a.job_id)) AS job_id, "
+                + "ISNULL(j.enabled, 1) AS job_enabled "
+                + "FROM distribution.dbo.MSmerge_agents a "
+                + "LEFT JOIN msdb.dbo.sysjobs j ON a.job_id = j.job_id "
+                + "WHERE a.local_job = 1";
         List<AgentInfo> agents = new ArrayList<>();
         try (Statement statement = connection.createStatement();
                 ResultSet resultSet = statement.executeQuery(sql)) {
@@ -512,7 +847,8 @@ public class SiteService {
                         resultSet.getString("name"),
                         resultSet.getString("publication"),
                         resultSet.getString("publisher_db"),
-                        resultSet.getString("job_id")));
+                        resultSet.getString("job_id"),
+                        resultSet.getInt("job_enabled") == 1));
             }
         }
         return agents;
@@ -662,10 +998,10 @@ public class SiteService {
             Map<String, String> linkedServers) {
     }
 
-    private record AgentInfo(String name, String publication, String publisherDb, String jobId) {
+    private record AgentInfo(String name, String publication, String publisherDb, String jobId, boolean enabled) {
     }
 
-    private record Session(
+    record Session(
             int sessionId,
             int status,
             LocalDateTime startTime,
@@ -676,13 +1012,20 @@ public class SiteService {
             String lastMessage) {
     }
 
+    record JobActivity(LocalDateTime startDate, LocalDateTime stopDate) {
+        boolean running() {
+            return startDate != null && stopDate == null;
+        }
+    }
+
     private record Monitoring(
             boolean available,
             Map<String, Session> latestByPublication,
+            Map<String, Boolean> enabledByPublication,
             Map<String, Integer> pendingByPublication) {
 
         static Monitoring unavailable() {
-            return new Monitoring(false, Map.of(), null);
+            return new Monitoring(false, Map.of(), Map.of(), null);
         }
     }
 

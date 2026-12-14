@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, CircleOff, Receipt, Users, Wallet } from 'lucide-react'
 import { Badge, Button, Card, EmptyState, Spinner, StatCard } from '../../components/ui'
@@ -6,6 +7,7 @@ import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatMoney, STOCK_STATUS } from '../../utils/format'
 import { getBranch } from '../../config/branches'
 import { getManagerDashboard } from '../../services/dashboardService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Tổng quan Manager: doanh thu 30 ngày, tồn kho cảnh báo, sản phẩm bán chạy và nhân viên của chi nhánh mình.
 const DAYS = 30
@@ -38,6 +40,10 @@ export default function ManagerDashboardPage() {
   const { user } = useAuth()
   const branchId = user.branchId
   const { data, loading, error, reload } = useAsyncData(() => getManagerDashboard({ days: DAYS }), [branchId])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => reload())
+  }, [reload])
 
   if (error) {
     return (

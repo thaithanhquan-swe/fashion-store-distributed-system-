@@ -79,18 +79,22 @@ BEGIN
         VALUES (source.MaNhanVien, source.MaChiNhanh, source.HoTen, source.NgaySinh, source.GioiTinh, source.SoDienThoai, source.Email, source.ChucVu, source.TrangThai, source.LastModified);
 
     -- Sync TaiKhoan for employees of this branch
+    -- TaiKhoan.MaTaiKhoan is an IDENTITY column, so the same account has a
+    -- different id on every machine. Match on the natural key (TenDangNhap)
+    -- instead of MaTaiKhoan; otherwise a freshly bootstrapped site inserts a
+    -- second row with the same username and violates UQ_TaiKhoan_TenDangNhap.
+    -- When the username already exists locally, keep the local employee link
+    -- and only refresh the credentials/role from Central.
     MERGE INTO [dbo].[TaiKhoan] AS target
     USING (
-        SELECT tk.MaTaiKhoan, tk.MaNhanVien, tk.TenDangNhap, tk.MatKhau, tk.VaiTro, tk.TrangThai
+        SELECT tk.MaNhanVien, tk.TenDangNhap, tk.MatKhau, tk.VaiTro, tk.TrangThai
         FROM [CENTRAL].[Fashion_Central].[dbo].[TaiKhoan] tk
         JOIN [CENTRAL].[Fashion_Central].[dbo].[NhanVien] nv ON tk.MaNhanVien = nv.MaNhanVien
         WHERE nv.MaChiNhanh = N'$(SiteBranch)'
     ) AS source
-    ON target.MaTaiKhoan = source.MaTaiKhoan
+    ON target.TenDangNhap = source.TenDangNhap
     WHEN MATCHED THEN
         UPDATE SET
-            MaNhanVien = source.MaNhanVien,
-            TenDangNhap = source.TenDangNhap,
             MatKhau = source.MatKhau,
             VaiTro = source.VaiTro,
             TrangThai = source.TrangThai

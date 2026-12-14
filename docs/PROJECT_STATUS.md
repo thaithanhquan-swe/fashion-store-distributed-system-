@@ -3,9 +3,9 @@
 > **Đây là file nguồn sự thật duy nhất (single source of truth) của dự án.**
 > Mọi phiên làm việc mới — dù là người hay AI — phải đọc file này trước khi code.
 >
-> - Cập nhật lần cuối: **2026-11-29** (Hoàn thiện `SiteController`/`SiteService` & `SiteStatusPage` real API; chuẩn hóa mã hóa đơn theo chi nhánh `CNx-HD...`; bổ sung `sp_ChuyenKho_PhanTan` vào `central-procs.sql`; thêm `docs/audit_report.md`)
-> - Commit đối chiếu: **`1b28cbb`** (nhánh `feature/phan-tan`)
-> - Working tree lúc cập nhật: `M README.md`, `M docs/setup.md`, `M docs/gap-analysis.md`, `M docs/architecture.md`, `M backend/README.md`, `M backend/HUONG_DAN_CHAY_BACKEND.md`, `M backend/AGENTS.md`, `M frontend/README.md`, `?? docs/PROJECT_STATUS.md`, `?? docs/setup.docx` (chưa commit — theo quy ước của nhóm)
+> - Cập nhật lần cuối: **2026-12-01** (Sửa `audit_report.md` khớp thiết kế replication thực tế: 3 publication, `ChiNhanh` không publish; dọn DTO thừa; trả `linked-servers.sql` về role `central`; đóng `P3-07`)
+> - Commit đối chiếu: **`d5a7f58`** (nhánh `feature/phan-tan`)
+> - Working tree lúc cập nhật: `?? docs/Bao_Cao_Do_An_CSDLPT.docx` (chưa commit — chờ chốt)
 > - Phạm vi: database, backend, frontend, phân tán, tài liệu, demo
 > - Tài liệu tham chiếu gốc: `docs/gap-analysis.md` (phân tích lệch với mẫu giảng viên)
 > - Mẫu giảng viên: `[6][4]TONG HOP TOM TAT CAI DAT CSDL PT - QUAN LY THUC THI GIAO DICH- SV.pdf`
@@ -560,7 +560,7 @@ Kiểm tra tồn kho chi nhánh (TonKho WHERE MaChiNhanh = site)
 - [ ] **P3-04** Tổng hợp Central qua linked server hoặc dữ liệu replication.
 - [ ] **P3-05** Idempotency cho checkout: thêm `requestId`, lưu và trả lại kết quả cũ nếu trùng.
 - [ ] **P3-06** Làm giàu `InventoryResponse` (tên SP, loại, thương hiệu, giá) hoặc adapter ở FE.
-- [ ] **P3-07** Mã hóa đơn theo quy ước site (nếu P0 chốt).
+- [x] **P3-07** Mã hóa đơn theo quy ước site — `SalesService` sinh `CNx-HD...` (20 ký tự, tiền tố lấy từ `branchId`).
 - [ ] **P3-08** Bổ sung test: inventory, sales, product, customer, auth.
 - [ ] **P3-09** Thống nhất alias mã chi nhánh ở **tất cả** service (`StatisticsService`, `DashboardService`) thay vì chỉ `BranchService`/`InventoryService`.
 - [ ] **P3-10** Tạo `application.properties` mặc định (không chứa secret) hoặc hướng dẫn rõ profile `local`, để clone mới start được.
@@ -743,7 +743,7 @@ git fetch origin
 
 | Ngày | Commit | Nội dung |
 | --- | --- | --- |
-| 2026-11-29 | sắp commit | Rà soát toàn diện dự án (`docs/audit_report.md`): thêm `SiteController` & `SiteService` (giám sát kết nối Linked Server + metadata Merge Replication) + nối API thật cho `SiteStatusPage.jsx`/`siteService.js` (11/11 service); chuẩn hóa mã hóa đơn có tiền tố chi nhánh (`CNx-HD...`) trong `SalesService.java`; bổ sung `sp_ChuyenKho_PhanTan` (2PC/MSDTC) vào `database/central-procs.sql`. |
+| 2026-12-01 | `8140961` + sắp commit | Sửa `sites/site-procs.sql`: MERGE `TaiKhoan` theo `TenDangNhap` thay vì `MaTaiKhoan` (tránh lỗi 2627 `UQ_TaiKhoan_TenDangNhap` khi site đã có tài khoản bootstrap); đồng bộ lại `audit_report.md` với thiết kế 3 publication; trả `linked-servers.sql` về `role = central`. |
 | 2026-11-01 | chưa commit | Rà soát & sửa toàn bộ bug trong bộ script SQL phân tán: sửa lỗi `GO` trong vòng lặp cursor `replication.sql` bằng cách trải phẳng 3 chi nhánh; bổ sung `is_merge_published` & `merge publish`; bổ sung push subscription cho `Pub_Common`; thêm `sp_addpublication_snapshot`; thêm `NOT FOR REPLICATION` cho `TaiKhoan.MaTaiKhoan`; sửa trigger INSTEAD OF DELETE và AFTER INSERT cho phép `distributed_user` bypass; thêm whitelist linked server trong dynamic SQL; seed 100 sản phẩm và 300 dòng tồn kho; đồng bộ toàn bộ tài liệu .md và regenerate `setup.docx`. |
 | 2026-11-01 | chưa commit | Chốt chính thức phương án B1 (Merge Replication cho cả bảng riêng và bảng chung). Cập nhật `database/replication.sql` hoàn chỉnh sang Merge Replication với join filters và push subscriptions; đồng bộ `docs/setup.md`, `docs/gap-analysis.md`, `docs/PROJECT_STATUS.md` (giải quyết Q5, Q6, Q8). |
 | 2026-10-31 | chưa commit | Bổ sung 100 sản phẩm + 300 tồn kho trong `seed.sql`, thực hiện D10 (bỏ UNIQUE SDT), D11 (thêm cột LastModified và merge logic giải quyết xung đột), hướng dẫn named instance FASHION cổng 14333. |

@@ -101,6 +101,7 @@ export async function request(endpoint, options = {}, retried = false) {
   let response
   try {
     response = await fetch(url, {
+      cache: 'no-store',
       ...options,
       headers,
     })

@@ -7,8 +7,8 @@
 
 | Hạng mục | Trạng thái | Ghi chú |
 |---|---|---|
-| SQL Database (schema, trigger, view, SP) | ✅ Hoàn chỉnh | 8 bảng, rowguid, triggers, 4 publications |
-| Replication script | ✅ Hoàn chỉnh | Merge B1, 3 pubs branch + Pub_Common |
+| SQL Database (schema, trigger, view, SP) | ✅ Hoàn chỉnh | 8 bảng, rowguid, triggers, 3 publications |
+| Replication script | ✅ Hoàn chỉnh | Merge B1, 3 pubs theo chi nhánh (7 article/pub) |
 | Linked Server script | ✅ Hoàn chỉnh | Central↔3 site, whitelist validated |
 | Backend API (Spring Boot) | ✅ Hoàn chỉnh | 13 controller, ~55 endpoint, JWT, SERIALIZABLE |
 | Frontend (React + Vite) | ✅ Hoàn chỉnh | 30+ trang, Site Monitor real API |
@@ -85,8 +85,11 @@
 |---|---|
 | Pre-check `rowguid` trên 8 bảng (THROW nếu thiếu) | ✅ |
 | Distributor cục bộ trên Central | ✅ |
-| `Pub_Common` — SanPham + KhachHang + ChiNhanh (không lọc, replicate tới cả 3 site) | ✅ |
-| `Pub_Fashion_Store_Q1/Q7/ThuDuc` — NhanVien, TonKho, HoaDon, TaiKhoan (filter MaChiNhanh) | ✅ |
+| 3 pub theo chi nhánh `Pub_Fashion_Store_Q1/Q7/ThuDuc`, mỗi pub **7 article** | ✅ |
+| `SanPham`, `KhachHang` — nhân bản toàn phần, không lọc (dùng chung cho cả 3 site) | ✅ |
+| `NhanVien`, `TonKho`, `HoaDon` — subset filter `MaChiNhanh = 'CNx'` | ✅ |
+| `ChiNhanh` — **không publish**; mỗi site tự insert 1 dòng của mình trong `sites/Fashion_Store.sql` | ✅ (theo thiết kế) |
+| `TaiKhoan`, `ChiTietHoaDon` — phân mảnh dẫn xuất qua join filter | ✅ |
 | Join filter ChiTietHoaDon → HoaDon | ✅ |
 | Join filter TaiKhoan → NhanVien | ✅ |
 | Push subscription từ Central cho cả 3 site | ✅ |
@@ -157,7 +160,7 @@ Ví dụ: `CN1-HD9A8B7C6D5E4F` (đúng 20 ký tự của `varchar(20)`), phân b
 
 ## 3. Lớp Frontend (React + Vite)
 
-### 3.1 Danh sách trang (31 trang)
+### 3.1 Danh sách trang (30 trang)
 
 | Nhóm | Trang | Trạng thái |
 |---|---|---|
@@ -203,7 +206,7 @@ Ví dụ: `CN1-HD9A8B7C6D5E4F` (đúng 20 ký tự của `varchar(20)`), phân b
 | 8 | SP tìm/sửa/xóa xuyên server kiểu IF EXISTS | ✅ | `sp_DongBoSanPham` (WHERE NOT EXISTS), `sp_DongBoKhachHang` (MERGE) |
 | 9 | **Trigger đồng bộ + kiểm soát** (guard delete, validate branch) | ✅ | `Fashion_Central.sql`, `Fashion_Store.sql` |
 | 10 | Tài liệu 7.1→7.5, 3.5→3.8 | 🟡 Có setup.md, thiếu ERD chuẩn | `docs/setup.md`, `docs/architecture.md` |
-| 11 | Chức năng nghiệp vụ + giao diện | ✅ Đầy đủ | Backend 13 controller, Frontend 31 trang |
+| 11 | Chức năng nghiệp vụ + giao diện | ✅ Đầy đủ | Backend 13 controller, Frontend 30 trang |
 
 ### 4.2 10 tiêu chí demo
 
@@ -214,7 +217,7 @@ Ví dụ: `CN1-HD9A8B7C6D5E4F` (đúng 20 ký tự của `varchar(20)`), phân b
 | 3 | Tồn kho phân mảnh theo chi nhánh | ✅ Schema + filter | ❌ |
 | 4 | Hóa đơn phân mảnh theo chi nhánh | ✅ | ❌ |
 | 5 | ChiTietHoaDon phân mảnh dẫn xuất theo HoaDon | ✅ Join filter | ❌ |
-| 6 | KhachHang nhân bản 2 chiều (Pub_Common + sp_DongBoKhachHang) | ✅ | ❌ |
+| 6 | KhachHang nhân bản 2 chiều (3 pub chi nhánh + sp_DongBoKhachHang) | ✅ | ❌ |
 | 7 | Bán hàng tại site (POS page → SalesService) | ✅ | 🟡 Local only |
 | 8 | Tồn kho giảm sau bán (SERIALIZABLE tx) | ✅ | 🟡 Local only |
 | 9 | Central xem toàn hệ thống (views, SiteStatusPage) | ✅ | 🟡 Local only |
@@ -243,13 +246,9 @@ flowchart TD
         TD_DB[(Fashion_Store)]
     end
 
-    C_DB -- "Merge Replication\nPub_Common\n(SanPham, KhachHang)" --> Q1_DB
-    C_DB -- "Merge Replication\nPub_Common" --> Q7_DB
-    C_DB -- "Merge Replication\nPub_Common" --> TD_DB
-
-    Q1_DB -- "Merge Replication\nPub_Q1\n(HoaDon, TonKho, NhanVien)" --> C_DB
-    Q7_DB -- "Merge Replication\nPub_Q7" --> C_DB
-    TD_DB -- "Merge Replication\nPub_TD" --> C_DB
+    C_DB --- "Merge 2 chiều · Pub_Fashion_Store_Q1\n(SanPham, KhachHang + 5 bảng lọc CN1)" --- Q1_DB
+    C_DB --- "Merge 2 chiều · Pub_Fashion_Store_Q7\n(SanPham, KhachHang + 5 bảng lọc CN2)" --- Q7_DB
+    C_DB --- "Merge 2 chiều · Pub_Fashion_Store_ThuDuc\n(SanPham, KhachHang + 5 bảng lọc CN3)" --- TD_DB
 
     C_DB -- "Linked Server\nSITE_Q1/Q7/THUDUC" --> Q1_DB
     C_DB --> Q7_DB

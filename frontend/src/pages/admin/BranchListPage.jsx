@@ -1,9 +1,11 @@
+import { useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, CircleOff, MapPin, Phone, UserRound } from 'lucide-react'
 import { Badge, Button, EmptyState, Spinner } from '../../components/ui'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { formatMoney } from '../../utils/format'
 import { getBranchList } from '../../services/branchService'
+import { subscribeSitesSynced } from '../../services/siteService'
 
 // Một ô số liệu nhỏ trong thẻ chi nhánh
 function Metric({ label, value }) {
@@ -17,6 +19,10 @@ function Metric({ label, value }) {
 
 export default function BranchListPage() {
   const { data, loading, error, reload } = useAsyncData(getBranchList, [])
+
+  useEffect(() => {
+    return subscribeSitesSynced(() => reload())
+  }, [reload])
 
   return (
     <div>
